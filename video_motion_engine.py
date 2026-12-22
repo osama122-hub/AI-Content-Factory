@@ -8,7 +8,8 @@ import wave
 import numpy as np
 import requests
 from PIL import Image, ImageDraw, ImageFilter
-
+from google import genai
+from google.genai import types
 
 def get_resolution(aspect_ratio: str) -> tuple[int, int]:
     if aspect_ratio == "9:16":
@@ -17,9 +18,7 @@ def get_resolution(aspect_ratio: str) -> tuple[int, int]:
         return (1024, 1024)
     return (1280, 720)
 
-
 def _fetch_ai_image(prompt: str, width: int, height: int, seed: int, api_key: str = "") -> Image.Image:
-    # 1. Try Google Imagen 3 via your existing free Google AI Studio key
     if api_key:
         try:
             client = genai.Client(api_key=api_key)
@@ -27,11 +26,7 @@ def _fetch_ai_image(prompt: str, width: int, height: int, seed: int, api_key: st
             result = client.models.generate_images(
                 model="imagen-3.0-generate-002",
                 prompt=prompt,
-                config=types.GenerateImagesConfig(
-                    number_of_images=1,
-                    output_mime_type="image/png",
-                    aspect_ratio=aspect,
-                ),
+                config=types.GenerateImagesConfig(number_of_images=1, output_mime_type="image/png", aspect_ratio=aspect),
             )
             if result.generated_images:
                 img_bytes = result.generated_images[0].image.image_bytes
@@ -39,10 +34,8 @@ def _fetch_ai_image(prompt: str, width: int, height: int, seed: int, api_key: st
         except Exception:
             pass
 
-    # 2. Fallback to Pollinations Flux with full '/prompt/' path
     encoded = urllib.parse.quote(prompt[:450])
-    base = "https://pollinations.ai"
-    url = base + "/prompt/" + encoded + f"?width={width}&height={height}&seed={seed}&model=flux&nologo=true"
+    url = "https://pollinations.ai" + "/prompt/" + encoded + f"?width={width}&height={height}&seed={seed}&model=flux&nologo=true"
     try:
         resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=60)
         if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
@@ -50,38 +43,40 @@ def _fetch_ai_image(prompt: str, width: int, height: int, seed: int, api_key: st
     except Exception:
         pass
 
-    # 3. Emergency fallback
+    is_green = "solid bright green" in prompt.lower()
+    if is_green:
+        img = Image.new("RGBA", (width, height), (0, 255, 0, 255))
+        draw = ImageDraw.Draw(img)
+        cx, cy = width // 2, int(height * 0.48)
+        draw.ellipse([cx - 55, cy - 170, cx + 55, cy - 60], fill=(235, 190, 155, 255))
+        draw.rounded_rectangle([cx - 85, cy - 55, cx + 85, cy + 160], radius=30, fill=(45, 95, 165, 255))
+        return img
+
     img = Image.new("RGBA", (width, height), (18, 26, 48, 255))
+    draw = ImageDraw.Draw(img)
+    for y in range(height):
+        ratio = y / max(1, height)
+        draw.line([(0, y), (width, y)], fill=(int(18 + ratio * 45), int(28 + ratio * 65), int(62 + ratio * 85), 255))
+    draw.ellipse([int(width * 0.72), int(height * 0.12), int(width * 0.84), int(height * 0.24)], fill=(255, 245, 200, 220))
+    draw.rectangle([0, int(height * 0.72), width, height], fill=(22, 38, 58, 255))
     return img
 
 def _extract_character_sprite(char_img: Image.Image) -> Image.Image:
     arr = np.array(char_img.convert("RGBA"), dtype=np.float32)
-    corners = np.array([
-        arr[5, 5, :3],
-        arr[5, -6, :3],
-        arr[-6, 5, :3],
-        arr[-6, -6, :3],
-    ])
+    corners = np.array([arr[5, 5, :3], arr[5, -6, :3], arr[-6, 5, :3], arr[-6, -6, :3]])
     bg_color = np.median(corners, axis=0)
-
     dist = np.sqrt(np.sum((arr[:, :, :3] - bg_color) ** 2, axis=2))
     alpha = np.clip((dist - 28.0) * 6.0, 0, 255).astype(np.uint8)
     arr[:, :, 3] = alpha
-
     sprite = Image.fromarray(arr.astype(np.uint8), mode="RGBA")
     bbox = sprite.getbbox()
     if bbox:
         sprite = sprite.crop(bbox)
     return sprite
 
-
 def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.ndarray:
     wav_tmp = audio_path + ".tmp.wav"
-    subprocess.run(
-        ["ffmpeg", "-y", "-i", audio_path, "-ac", "1", "-ar", "16000", wav_tmp],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    subprocess.run(["ffmpeg", "-y", "-i", audio_path, "-ac", "1", "-ar", "16000", wav_tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     envelope = np.zeros(total_frames, dtype=np.float32)
     if os.path.exists(wav_tmp):
         try:
@@ -99,20 +94,12 @@ def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.
             os.remove(wav_tmp)
     return np.clip(envelope * 2.2, 0.0, 1.0)
 
-
-def _render_colab_gpu_clip(
-    scene: dict, width: int, height: int, output_clip: str, colab_url: str
-) -> bool:
+def _render_colab_gpu_clip(scene: dict, width: int, height: int, output_clip: str, colab_url: str) -> bool:
     try:
         endpoint = colab_url.rstrip("/") + "/generate_scene_video"
         with open(scene["audio_path"], "rb") as f:
             files = {"audio": ("voice.mp3", f, "audio/mpeg")}
-            data = {
-                "prompt": scene["video_motion_prompt"],
-                "duration": str(scene["duration"]),
-                "width": str(width),
-                "height": str(height),
-            }
+            data = {"prompt": scene["video_motion_prompt"], "duration": str(scene["duration"]), "width": str(width), "height": str(height)}
             resp = requests.post(endpoint, data=data, files=files, timeout=180)
             if resp.status_code == 200 and len(resp.content) > 10000:
                 with open(output_clip, "wb") as out:
@@ -122,10 +109,7 @@ def _render_colab_gpu_clip(
         pass
     return False
 
-
-def _render_multilayer_animated_clip(
-    scene: dict, style_bible: str, width: int, height: int, output_clip: str, seed: int
-):
+def _render_multilayer_animated_clip(scene: dict, style_bible: str, width: int, height: int, output_clip: str, seed: int, api_key: str = ""):
     fps = 24
     duration = scene["duration"]
     total_frames = max(int(duration * fps), 24)
@@ -133,14 +117,11 @@ def _render_multilayer_animated_clip(
     bg_w = int(width * 1.35)
     bg_h = int(height * 1.15)
     bg_prompt = f"{scene['background_prompt']}, {style_bible}, wide establishing shot, no people, empty scenery"
-    bg_img = _fetch_ai_image(bg_prompt, bg_w, bg_h, seed=seed)
+    bg_img = _fetch_ai_image(bg_prompt, bg_w, bg_h, seed=seed, api_key=api_key)
 
     char_size = min(width, height)
-    char_prompt = (
-        f"{scene['character_action_prompt']}, {style_bible}, "
-        "full body character isolated on a plain solid bright green studio background, centered, crisp edges"
-    )
-    raw_char = _fetch_ai_image(char_prompt, char_size, char_size, seed=seed + 101)
+    char_prompt = f"{scene['character_action_prompt']}, {style_bible}, full body character isolated on a plain solid bright green studio background, centered, crisp edges"
+    raw_char = _fetch_ai_image(char_prompt, char_size, char_size, seed=seed + 101, api_key=api_key)
     sprite = _extract_character_sprite(raw_char)
 
     target_char_h = int(height * 0.62)
@@ -151,37 +132,10 @@ def _render_multilayer_animated_clip(
     speech_env = _extract_audio_envelope(scene["audio_path"], fps, total_frames)
 
     rng = random.Random(seed)
-    particles = [
-        {
-            "x": rng.uniform(0, width),
-            "y": rng.uniform(0, height),
-            "vx": rng.uniform(-1.8, 1.8),
-            "vy": rng.uniform(-2.2, -0.4),
-            "r": rng.randint(2, 5),
-            "alpha": rng.randint(70, 170),
-        }
-        for _ in range(35)
-    ]
-
+    particles = [{"x": rng.uniform(0, width), "y": rng.uniform(0, height), "vx": rng.uniform(-1.8, 1.8), "vy": rng.uniform(-2.2, -0.4), "r": rng.randint(2, 5), "alpha": rng.randint(70, 170)} for _ in range(35)]
     action = scene.get("action_type", "gesture_talk")
 
-    ffmpeg_cmd = [
-        "ffmpeg", "-y",
-        "-f", "rawvideo",
-        "-vcodec", "rawvideo",
-        "-s", f"{width}x{height}",
-        "-pix_fmt", "rgb24",
-        "-r", str(fps),
-        "-i", "-",
-        "-i", scene["audio_path"],
-        "-c:v", "libx264",
-        "-preset", "fast",
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        "-shortest",
-        output_clip,
-    ]
+    ffmpeg_cmd = ["ffmpeg", "-y", "-f", "rawvideo", "-vcodec", "rawvideo", "-s", f"{width}x{height}", "-pix_fmt", "rgb24", "-r", str(fps), "-i", "-", "-i", scene["audio_path"], "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", output_clip]
     proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     max_bg_shift_x = bg_w - width
@@ -202,28 +156,23 @@ def _render_multilayer_animated_clip(
 
         if action == "walk_right":
             char_x = int(width * 0.12 + t * (width * 0.45))
-            step_bob = abs(math.sin(sec * 7.5)) * 18
-            char_y = int(base_y - step_bob)
+            char_y = int(base_y - abs(math.sin(sec * 7.5)) * 18)
             tilt_deg = math.sin(sec * 7.5) * 3.0
         elif action == "walk_left":
             char_x = int(width * 0.58 - t * (width * 0.45))
-            step_bob = abs(math.sin(sec * 7.5)) * 18
-            char_y = int(base_y - step_bob)
+            char_y = int(base_y - abs(math.sin(sec * 7.5)) * 18)
             tilt_deg = math.sin(sec * 7.5) * 3.0
         elif action == "run":
             char_x = int(width * 0.08 + t * (width * 0.55))
-            step_bob = abs(math.sin(sec * 13.0)) * 28
-            char_y = int(base_y - step_bob)
+            char_y = int(base_y - abs(math.sin(sec * 13.0)) * 28)
             tilt_deg = -6.0 + math.sin(sec * 13.0) * 4.0
         elif action == "jump":
             char_x = int(width * 0.32 + t * (width * 0.15))
-            jump_arc = abs(math.sin(sec * 3.2)) * (height * 0.16)
-            char_y = int(base_y - jump_arc)
+            char_y = int(base_y - abs(math.sin(sec * 3.2)) * (height * 0.16))
             tilt_deg = math.cos(sec * 3.2) * 5.0
         else:
             char_x = int((width - target_char_w) * 0.5 + math.sin(sec * 1.5) * 16)
-            talk_bob = voice_amp * 12 + abs(math.sin(sec * 3.0)) * 5
-            char_y = int(base_y - talk_bob)
+            char_y = int(base_y - (voice_amp * 12 + abs(math.sin(sec * 3.0)) * 5))
             tilt_deg = math.sin(sec * 4.0) * (1.5 + voice_amp * 3.0)
 
         dyn_h = max(40, int(target_char_h * scale_y))
@@ -257,29 +206,3 @@ def _render_multilayer_animated_clip(
     proc.stdin.close()
     proc.wait()
 
-
-def generate_scene_videos(script_data: dict, output_dir: str, colab_gpu_url: str = "", progress_callback=None) -> dict:
-    os.makedirs(output_dir, exist_ok=True)
-    width, height = get_resolution(script_data.get("aspect_ratio", "16:9"))
-    style_bible = script_data.get("style_bible", "Cinematic 3D Animation")
-    scenes = script_data.get("scenes", [])
-    base_seed = random.randint(1000, 99999)
-
-    for idx, scene in enumerate(scenes):
-        scene_num = scene["scene_number"]
-        clip_path = os.path.join(output_dir, f"scene_{scene_num:02d}_clip.mp4")
-
-        if progress_callback:
-            progress_callback(idx, len(scenes), f"Rendering moving video for Scene {scene_num}/{len(scenes)}...")
-
-        rendered_on_gpu = False
-        if colab_gpu_url and colab_gpu_url.strip():
-            rendered_on_gpu = _render_colab_gpu_clip(scene, width, height, clip_path, colab_gpu_url.strip())
-
-        if not rendered_on_gpu:
-            _render_multilayer_animated_clip(scene, style_bible, width, height, clip_path, base_seed + scene_num)
-
-        scene["video_clip_path"] = clip_path
-        scene["render_mode"] = "Colab AI Video GPU" if rendered_on_gpu else "2.5D Multi-Layer Animation"
-
-    return script_data
