@@ -18,40 +18,41 @@ def get_resolution(aspect_ratio: str) -> tuple[int, int]:
     return (1280, 720)
 
 
-def _fetch_ai_image(prompt: str, width: int, height: int, seed: int) -> Image.Image:
-    encoded = urllib.parse.quote(prompt[:450])
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    endpoints = [
-        f"https://pollinations.ai{encoded}?width={width}&height={height}&seed={seed}&model=flux&nologo=true",
-        f"https://pollinations.ai{encoded}?width={width}&height={height}&seed={seed}&nologo=true",
-    ]
-    for url in endpoints:
+def _fetch_ai_image(prompt: str, width: int, height: int, seed: int, api_key: str = "") -> Image.Image:
+    # 1. Try Google Imagen 3 via your existing free Google AI Studio key
+    if api_key:
         try:
-            resp = requests.get(url, headers=headers, timeout=60)
-            if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
-                return Image.open(io.BytesIO(resp.content)).convert("RGBA")
+            client = genai.Client(api_key=api_key)
+            aspect = "9:16" if height > width else ("1:1" if height == width else "16:9")
+            result = client.models.generate_images(
+                model="imagen-3.0-generate-002",
+                prompt=prompt,
+                config=types.GenerateImagesConfig(
+                    number_of_images=1,
+                    output_mime_type="image/png",
+                    aspect_ratio=aspect,
+                ),
+            )
+            if result.generated_images:
+                img_bytes = result.generated_images[0].image.image_bytes
+                return Image.open(io.BytesIO(img_bytes)).convert("RGBA").resize((width, height))
         except Exception:
-            continue
+            pass
 
-    # Rich procedural fallback if external free servers are temporarily overloaded
-    is_green_screen = "solid bright green" in prompt.lower()
-    if is_green_screen:
-        img = Image.new("RGBA", (width, height), (0, 255, 0, 255))
-        draw = ImageDraw.Draw(img)
-        cx, cy = width // 2, int(height * 0.48)
-        draw.ellipse([cx - 55, cy - 170, cx + 55, cy - 60], fill=(235, 190, 155, 255))
-        draw.rounded_rectangle([cx - 85, cy - 55, cx + 85, cy + 160], radius=30, fill=(45, 95, 165, 255))
-        return img
+    # 2. Fallback to Pollinations Flux with full '/prompt/' path
+    encoded = urllib.parse.quote(prompt[:450])
+    base = "https://pollinations.ai"
+    url = base + "/prompt/" + encoded + f"?width={width}&height={height}&seed={seed}&model=flux&nologo=true"
+    try:
+        resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=60)
+        if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
+            return Image.open(io.BytesIO(resp.content)).convert("RGBA")
+    except Exception:
+        pass
 
+    # 3. Emergency fallback
     img = Image.new("RGBA", (width, height), (18, 26, 48, 255))
-    draw = ImageDraw.Draw(img)
-    for y in range(height):
-        ratio = y / max(1, height)
-        draw.line([(0, y), (width, y)], fill=(int(18 + ratio * 45), int(28 + ratio * 65), int(62 + ratio * 85), 255))
-    draw.ellipse([int(width * 0.72), int(height * 0.12), int(width * 0.84), int(height * 0.24)], fill=(255, 245, 200, 220))
-    draw.rectangle([0, int(height * 0.72), width, height], fill=(22, 38, 58, 255))
     return img
-
 
 def _extract_character_sprite(char_img: Image.Image) -> Image.Image:
     arr = np.array(char_img.convert("RGBA"), dtype=np.float32)
