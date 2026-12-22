@@ -19,7 +19,6 @@ def get_resolution(aspect_ratio: str) -> tuple[int, int]:
 
 
 def _fetch_ai_image(prompt: str, width: int, height: int, seed: int) -> Image.Image:
-    """Fetches a scene layer image from free Pollinations endpoint with procedural fallback."""
     encoded = urllib.parse.quote(prompt)
     url = f"https://pollinations.ai{encoded}?width={width}&height={height}&seed={seed}&nologo=true"
     try:
@@ -29,7 +28,6 @@ def _fetch_ai_image(prompt: str, width: int, height: int, seed: int) -> Image.Im
     except Exception:
         pass
 
-    # Fallback stylized gradient backdrop if network rate-limits
     img = Image.new("RGBA", (width, height), (24, 28, 45, 255))
     draw = ImageDraw.Draw(img)
     for y in range(height):
@@ -41,10 +39,6 @@ def _fetch_ai_image(prompt: str, width: int, height: int, seed: int) -> Image.Im
 
 
 def _extract_character_sprite(char_img: Image.Image) -> Image.Image:
-    """
-    Removes solid studio background from a character sheet image to create
-    a clean transparent RGBA character cutout for multi-layer animation.
-    """
     arr = np.array(char_img.convert("RGBA"), dtype=np.float32)
     corners = np.array([
         arr[5, 5, :3],
@@ -66,7 +60,6 @@ def _extract_character_sprite(char_img: Image.Image) -> Image.Image:
 
 
 def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.ndarray:
-    """Converts MP3 voiceover to normalized per-frame speech amplitude (0.0 to 1.0) for lip/body sync."""
     wav_tmp = audio_path + ".tmp.wav"
     subprocess.run(
         ["ffmpeg", "-y", "-i", audio_path, "-ac", "1", "-ar", "16000", wav_tmp],
@@ -94,7 +87,6 @@ def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.
 def _render_colab_gpu_clip(
     scene: dict, width: int, height: int, output_clip: str, colab_url: str
 ) -> bool:
-    """Calls external free Google Colab T4 GPU worker (Wan 2.1 / CogVideoX + LipSync) if connected."""
     try:
         endpoint = colab_url.rstrip("/") + "/generate_scene_video"
         with open(scene["audio_path"], "rb") as f:
@@ -118,13 +110,6 @@ def _render_colab_gpu_clip(
 def _render_multilayer_animated_clip(
     scene: dict, style_bible: str, width: int, height: int, output_clip: str, seed: int
 ):
-    """
-    True multi-layer 2.5D animated motion renderer (zero static zoom-in/zoom-out slideshows):
-    - Wide parallax background scrolling
-    - Independent transparent character locomotion (walk, run, jump, gesture)
-    - Audio-reactive mouth & expressive squash-and-stretch animation
-    - Dynamic atmospheric particles (light motes / rain / embers)
-    """
     fps = 24
     duration = scene["duration"]
     total_frames = max(int(duration * fps), 24)
@@ -257,3 +242,25 @@ def _render_multilayer_animated_clip(
     proc.wait()
 
 
+def generate_scene_videos(
+    script_data: dict,
+    output_dir: str,
+    colab_gpu_url: str = "",
+    progress_callback=None,
+) -> dict:
+    os.makedirs(output_dir, exist_ok=True)
+    width, height = get_resolution(script_data.get("aspect_ratio", "16:9"))
+    style_bible = script_data.get("style_bible", "Cinematic 3D Animation")
+    scenes = script_data.get("scenes", [])
+    base_seed = random.randint(1000, 99999)
+
+    for idx, scene in enumerate(scenes):
+        scene_num = scene["scene_number"]
+        clip_path = os.path.join(output_dir, f"scene_{scene_num:02d}_clip.mp4")
+
+        if progress_callback:
+            progress_callback(idx, len(scenes), f"Rendering moving video for Scene {scene_num}/{len(scenes)}...")
+
+        rendered_on_gpu = False
+        if colab_gpu_url and colab_gpu_url.strip():
+            rendered_on_gpu = _render_colab_gpu_clip(
