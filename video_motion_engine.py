@@ -242,12 +242,7 @@ def _render_multilayer_animated_clip(
     proc.wait()
 
 
-def generate_scene_videos(
-    script_data: dict,
-    output_dir: str,
-    colab_gpu_url: str = "",
-    progress_callback=None,
-) -> dict:
+def generate_scene_videos(script_data: dict, output_dir: str, colab_gpu_url: str = "", progress_callback=None) -> dict:
     os.makedirs(output_dir, exist_ok=True)
     width, height = get_resolution(script_data.get("aspect_ratio", "16:9"))
     style_bible = script_data.get("style_bible", "Cinematic 3D Animation")
@@ -263,4 +258,12 @@ def generate_scene_videos(
 
         rendered_on_gpu = False
         if colab_gpu_url and colab_gpu_url.strip():
-            rendered_on_gpu = _render_colab_gpu_clip(
+            rendered_on_gpu = _render_colab_gpu_clip(scene, width, height, clip_path, colab_gpu_url.strip())
+
+        if not rendered_on_gpu:
+            _render_multilayer_animated_clip(scene, style_bible, width, height, clip_path, base_seed + scene_num)
+
+        scene["video_clip_path"] = clip_path
+        scene["render_mode"] = "Colab AI Video GPU" if rendered_on_gpu else "2.5D Multi-Layer Animation"
+
+    return script_data
