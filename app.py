@@ -116,11 +116,14 @@ if generate_btn:
         # STAGE 2: Neural Voice & Emotion Timing
         status_box.write("🎙️ **Stage 2/4:** Synthesizing emotional character voices & locking scene durations...")
         progress_bar.progress(30, text="Stage 2/4: Generating neural voices...")
-        script_data = generate_scene_voices(
+        script_data = generate_scene_videos(
             script_data=script_data,
             output_dir=work_dir,
-            voice_accent=voice_accent,
+            colab_gpu_url=colab_url,
+            api_key=api_key.strip(),
+            progress_callback=update_video_progress,
         )
+
         total_dur = sum(s.get("duration", 0) for s in script_data.get("scenes", []))
         status_box.write(f"✅ Voice tracks rendered ({total_dur:.1f}s total runtime)")
 
