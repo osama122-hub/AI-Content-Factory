@@ -1,3 +1,4 @@
+import time
 import io
 import math
 import os
@@ -19,46 +20,27 @@ def get_resolution(aspect_ratio: str) -> tuple[int, int]:
     return (1280, 720)
 
 def _fetch_ai_image(prompt: str, width: int, height: int, seed: int, api_key: str = "") -> Image.Image:
-    if api_key:
+    encoded = urllib.parse.quote(prompt[:420])
+    url = "https://pollinations.ai" + "/prompt/" + encoded + f"?width={width}&height={height}&seed={seed}&model=flux&nologo=true"
+    for attempt in range(3):
         try:
-            client = genai.Client(api_key=api_key)
-            aspect = "9:16" if height > width else ("1:1" if height == width else "16:9")
-            result = client.models.generate_images(
-                model="imagen-3.0-generate-002",
-                prompt=prompt,
-                config=types.GenerateImagesConfig(number_of_images=1, output_mime_type="image/png", aspect_ratio=aspect),
-            )
-            if result.generated_images:
-                img_bytes = result.generated_images[0].image.image_bytes
-                return Image.open(io.BytesIO(img_bytes)).convert("RGBA").resize((width, height))
+            resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=75)
+            if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
+                img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
+                return img.resize((width, height), Image.Resampling.LANCZOS)
         except Exception:
             pass
-
-    encoded = urllib.parse.quote(prompt[:450])
-    url = "https://pollinations.ai" + "/prompt/" + encoded + f"?width={width}&height={height}&seed={seed}&model=flux&nologo=true"
-    try:
-        resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=60)
-        if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
-            return Image.open(io.BytesIO(resp.content)).convert("RGBA")
-    except Exception:
-        pass
+        time.sleep(3 + attempt * 2)
 
     is_green = "solid bright green" in prompt.lower()
     if is_green:
-        img = Image.new("RGBA", (width, height), (0, 255, 0, 255))
-        draw = ImageDraw.Draw(img)
-        cx, cy = width // 2, int(height * 0.48)
-        draw.ellipse([cx - 55, cy - 170, cx + 55, cy - 60], fill=(235, 190, 155, 255))
-        draw.rounded_rectangle([cx - 85, cy - 55, cx + 85, cy + 160], radius=30, fill=(45, 95, 165, 255))
-        return img
+        return Image.new("RGBA", (width, height), (0, 255, 0, 255))
 
     img = Image.new("RGBA", (width, height), (18, 26, 48, 255))
     draw = ImageDraw.Draw(img)
     for y in range(height):
         ratio = y / max(1, height)
         draw.line([(0, y), (width, y)], fill=(int(18 + ratio * 45), int(28 + ratio * 65), int(62 + ratio * 85), 255))
-    draw.ellipse([int(width * 0.72), int(height * 0.12), int(width * 0.84), int(height * 0.24)], fill=(255, 245, 200, 220))
-    draw.rectangle([0, int(height * 0.72), width, height], fill=(22, 38, 58, 255))
     return img
 
 def _extract_character_sprite(char_img: Image.Image) -> Image.Image:
