@@ -45,16 +45,28 @@ def _fetch_ai_image(prompt: str, width: int, height: int, seed: int, api_key: st
 
 def _extract_character_sprite(char_img: Image.Image) -> Image.Image:
     arr = np.array(char_img.convert("RGBA"), dtype=np.float32)
+    h, w = arr.shape[:2]
     corners = np.array([arr[5, 5, :3], arr[5, -6, :3], arr[-6, 5, :3], arr[-6, -6, :3]])
     bg_color = np.median(corners, axis=0)
-    dist = np.sqrt(np.sum((arr[:, :, :3] - bg_color) ** 2, axis=2))
-    alpha = np.clip((dist - 28.0) * 6.0, 0, 255).astype(np.uint8)
-    arr[:, :, 3] = alpha
-    sprite = Image.fromarray(arr.astype(np.uint8), mode="RGBA")
-    bbox = sprite.getbbox()
-    if bbox:
-        sprite = sprite.crop(bbox)
-    return sprite
+
+    # Check if corners actually share a uniform studio backdrop color
+    corner_spread = np.max(np.std(corners, axis=0))
+    if corner_spread < 25.0:
+        dist = np.sqrt(np.sum((arr[:, :, :3] - bg_color) ** 2, axis=2))
+        alpha = np.clip((dist - 28.0) * 6.0, 0, 255).astype(np.uint8)
+        arr[:, :, 3] = alpha
+        sprite = Image.fromarray(arr.astype(np.uint8), mode="RGBA")
+        bbox = sprite.getbbox()
+        return sprite.crop(bbox) if bbox else sprite
+
+    # Otherwise, apply a smooth feathered portrait vignette so there are NEVER hard square box edges
+    y_grid, x_grid = np.ogrid[:h, :w]
+    nx = (x_grid - w / 2.0) / (w * 0.44)
+    ny = (y_grid - h / 2.0) / (h * 0.46)
+    rad = np.sqrt(nx**2 + ny**2)
+    mask = np.clip((1.05 - rad) * 4.5, 0.0, 1.0) * 255.0
+    arr[:, :, 3] = mask.astype(np.uint8)
+    return Image.fromarray(arr.astype(np.uint8), mode="RGBA")
 
 def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.ndarray:
     wav_tmp = audio_path + ".tmp.wav"
@@ -105,6 +117,7 @@ def _render_multilayer_animated_clip(scene: dict, style_bible: str, width: int, 
     char_prompt = f"{scene['character_action_prompt']}, {style_bible}, full body character isolated on a plain solid bright green studio background, centered, crisp edges"
     raw_char = _fetch_ai_image(char_prompt, char_size, char_size, seed=seed + 101, api_key=api_key)
     sprite = _extract_character_sprite(raw_char)
+    has_character = sprite.getbbox() is not None and sprite.width > 40 and sprite.height > 40
 
     target_char_h = int(height * 0.62)
     aspect = sprite.width / max(1, sprite.height)
