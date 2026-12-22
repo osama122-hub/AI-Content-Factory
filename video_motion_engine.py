@@ -19,22 +19,37 @@ def get_resolution(aspect_ratio: str) -> tuple[int, int]:
 
 
 def _fetch_ai_image(prompt: str, width: int, height: int, seed: int) -> Image.Image:
-    encoded = urllib.parse.quote(prompt)
-    url = f"https://pollinations.ai{encoded}?width={width}&height={height}&seed={seed}&nologo=true"
-    try:
-        resp = requests.get(url, timeout=45)
-        if resp.status_code == 200 and resp.headers.get("content-type", "").startswith("image"):
-            return Image.open(io.BytesIO(resp.content)).convert("RGBA")
-    except Exception:
-        pass
+    encoded = urllib.parse.quote(prompt[:450])
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    endpoints = [
+        f"https://pollinations.ai{encoded}?width={width}&height={height}&seed={seed}&model=flux&nologo=true",
+        f"https://pollinations.ai{encoded}?width={width}&height={height}&seed={seed}&nologo=true",
+    ]
+    for url in endpoints:
+        try:
+            resp = requests.get(url, headers=headers, timeout=60)
+            if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
+                return Image.open(io.BytesIO(resp.content)).convert("RGBA")
+        except Exception:
+            continue
 
-    img = Image.new("RGBA", (width, height), (24, 28, 45, 255))
+    # Rich procedural fallback if external free servers are temporarily overloaded
+    is_green_screen = "solid bright green" in prompt.lower()
+    if is_green_screen:
+        img = Image.new("RGBA", (width, height), (0, 255, 0, 255))
+        draw = ImageDraw.Draw(img)
+        cx, cy = width // 2, int(height * 0.48)
+        draw.ellipse([cx - 55, cy - 170, cx + 55, cy - 60], fill=(235, 190, 155, 255))
+        draw.rounded_rectangle([cx - 85, cy - 55, cx + 85, cy + 160], radius=30, fill=(45, 95, 165, 255))
+        return img
+
+    img = Image.new("RGBA", (width, height), (18, 26, 48, 255))
     draw = ImageDraw.Draw(img)
     for y in range(height):
-        r = int(25 + (y / height) * 45)
-        g = int(35 + (y / height) * 60)
-        b = int(70 + (y / height) * 80)
-        draw.line([(0, y), (width, y)], fill=(r, g, b, 255))
+        ratio = y / max(1, height)
+        draw.line([(0, y), (width, y)], fill=(int(18 + ratio * 45), int(28 + ratio * 65), int(62 + ratio * 85), 255))
+    draw.ellipse([int(width * 0.72), int(height * 0.12), int(width * 0.84), int(height * 0.24)], fill=(255, 245, 200, 220))
+    draw.rectangle([0, int(height * 0.72), width, height], fill=(22, 38, 58, 255))
     return img
 
 
