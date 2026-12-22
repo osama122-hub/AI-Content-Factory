@@ -1,9 +1,9 @@
 import json
 import os
 import re
+import time
 from google import genai
 from google.genai import types
-
 
 def generate_production_script(
     idea: str,
@@ -12,30 +12,26 @@ def generate_production_script(
     num_scenes: int = 5,
     api_key: str = None,
 ) -> dict:
-    """
-    Takes a short concept and produces a structured JSON movie/ad script
-    with locked character/background descriptions and real action/motion prompts.
-    """
     key = api_key or os.environ.get("GEMINI_API_KEY")
     if not key:
-        raise ValueError("Missing Gemini API Key. Provide it in the UI or GEMINI_API_KEY environment variable.")
+        raise ValueError("Missing Gemini API Key. Provide it in the sidebar.")
 
     client = genai.Client(api_key=key)
 
     system_instruction = f"""
-You are an elite Hollywood/Bollywood Film Director and AI Video Production Architect.
+You are an elite Film Director and AI Video Production Architect.
 Turn the user's short idea into a complete {num_scenes}-scene video production blueprint in strict JSON format.
 
-CRITICAL PRODUCTION RULES:
-1. VISUAL CONSISTENCY: Define a 'style_bible' and 'characters' dictionary first. Every scene's 'background_prompt' and 'video_motion_prompt' MUST explicitly include the exact visual style ({style}) and exact character clothing/appearance details so nothing changes between shots.
-2. REAL VIDEO MOTION ONLY: Never write static photo descriptions. Every scene MUST describe continuous physical movement—characters walking, running, gesturing, turning, hair/clothes moving in wind, vehicles passing, particles flying, and dynamic camera tracking shots.
+CRITICAL RULES:
+1. VISUAL CONSISTENCY: Define 'style_bible' and 'characters' first. Every scene's 'background_prompt' and 'video_motion_prompt' MUST include the exact visual style ({style}) and exact character clothing/appearance details.
+2. REAL VIDEO MOTION ONLY: Never write static photo descriptions. Every scene MUST describe continuous physical movement—characters walking, running, gesturing, turning, hair/clothes moving, and dynamic camera tracking shots.
 3. NATURAL DIALOGUE & EMOTION: Write natural, human-sounding dialogue or punchy narration (1-2 short sentences per scene, max 20 words) tagged with an emotion ('excited', 'dramatic', 'whisper', 'cheerful', 'urgent', 'calm') and gender ('male' or 'female').
-4. LAYERED SEPARATION: Provide a 'background_prompt' (environment only, no people) AND a 'character_action_prompt' (the main subject performing the action) so both GPU video models and 2D multi-layer motion engines can render true movement.
+4. LAYERED SEPARATION: Provide a 'background_prompt' (environment only, no people) AND a 'character_action_prompt' (the main subject performing the action).
 
 Return ONLY valid JSON matching this exact schema:
 {{
   "title": "Catchy project title",
-  "style_bible": "Detailed art style, lighting, color palette, and lens look ({style})",
+  "style_bible": "Detailed art style, lighting, color palette ({style})",
   "aspect_ratio": "{aspect_ratio}",
   "characters": {{
     "CharacterName": "Exact age, face, hair, and outfit description"
@@ -63,7 +59,7 @@ Return ONLY valid JSON matching this exact schema:
     last_error = None
 
     for model_name in models_to_try:
-        for attempt in range(2):
+        for _ in range(2):
             try:
                 response = client.models.generate_content(
                     model=model_name,
@@ -85,12 +81,11 @@ Return ONLY valid JSON matching this exact schema:
     if not response or not response.text:
         raise RuntimeError(f"All free Gemini models are temporarily busy. Last error: {last_error}")
 
+    raw_text = response.text.strip()
+    raw_text = re.sub(r"^```json\s*|\s*```$", "", raw_text, flags=re.MULTILINE).strip()
 
-if __name__ == "__main__":
-    # Quick standalone test (set GEMINI_API_KEY in terminal before running)
-    sample = generate_production_script(
-        idea="A street food chef in Lahore invents a glowing spicy burger that makes people float in the air.",
-        style="Vibrant 3D Pixar-style animation",
-        num_scenes=3,
-    )
-    print(json.dumps(sample, indent=2))
+    script_data = json.loads(raw_text)
+    if not isinstance(script_data, dict):
+        raise ValueError("AI returned unexpected format instead of a JSON object.")
+
+    return script_data
