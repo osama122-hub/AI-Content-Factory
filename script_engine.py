@@ -58,22 +58,32 @@ Return ONLY valid JSON matching this exact schema:
 
     prompt = f"Create a {num_scenes}-scene production script in '{style}' style ({aspect_ratio}) based on this idea:\n\n{idea}"
 
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            temperature=0.7,
-            response_mime_type="application/json",
-        ),
-    )
+    models_to_try = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash"]
+    response = None
+    last_error = None
 
-    raw_text = response.text.strip()
-    # Clean accidental markdown fences if present
-    raw_text = re.sub(r"^```json\s*|\s*```$", "", raw_text, flags=re.MULTILINE).strip()
+    for model_name in models_to_try:
+        for attempt in range(2):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        temperature=0.7,
+                        response_mime_type="application/json",
+                    ),
+                )
+                if response and response.text:
+                    break
+            except Exception as e:
+                last_error = e
+                time.sleep(2)
+        if response and response.text:
+            break
 
-    script_data = json.loads(raw_text)
-    return script_data
+    if not response or not response.text:
+        raise RuntimeError(f"All free Gemini models are temporarily busy. Last error: {last_error}")
 
 
 if __name__ == "__main__":
