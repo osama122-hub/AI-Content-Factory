@@ -148,7 +148,7 @@ def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.
             os.remove(wav_tmp)
     return np.clip(envelope * 2.2, 0.0, 1.0)
     
-def _render_depth_parallax_motion_clip(scene: dict, characters: dict, global_style: str, width: int, height: int, output_clip: str, locked_seed: int, api_key: str = ""):
+def _render_depth_parallax_motion_clip(scene: dict, characters: dict, global_style: str, width: int, height: int, output_clip: str, locked_seed: int, api_key: str = "", image_api_key: str = ""):
     fps = 24
     duration = scene["duration"]
     total_frames = max(int(duration * fps), 24)
@@ -171,7 +171,7 @@ def _render_depth_parallax_motion_clip(scene: dict, characters: dict, global_sty
 
     canvas_w = int(width * 1.18)
     canvas_h = int(height * 1.14)
-    base_img = _fetch_verified_ai_frame(unified_prompt, neg_env, canvas_w, canvas_h, seed=locked_seed, scene_num=scene_num, api_key=api_key)
+    base_img = _fetch_verified_ai_frame(unified_prompt, neg_env, canvas_w, canvas_h, seed=locked_seed, scene_num=scene_num, api_key=api_key, image_api_key=image_api_key)
 
     y_norm = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
     x_norm = np.linspace(-1.0, 1.0, width, dtype=np.float32)[None, :]
