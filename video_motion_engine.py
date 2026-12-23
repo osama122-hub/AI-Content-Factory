@@ -11,6 +11,8 @@ import requests
 from PIL import Image, ImageDraw, ImageEnhance
 from google import genai
 from google.genai import types
+from huggingface_hub import InferenceClient
+
 
 def get_resolution(aspect_ratio: str) -> tuple[int, int]:
     if aspect_ratio == "9:16":
