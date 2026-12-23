@@ -7,7 +7,7 @@ from gtts import gTTS
 
 VOICE_PROFILES = {
     "male": {
-        "default": "en-US-GuyNeural",
+        "default": "en-US-ChristopherNeural",
         "excited": "en-US-GuyNeural",
         "dramatic": "en-US-ChristopherNeural",
         "urgent": "en-US-GuyNeural",
@@ -55,8 +55,8 @@ async def _synthesize_edge(text: str, voice: str, rate: str, pitch: str, output_
     await communicate.save(output_path)
 
 def _synthesize_with_fallback(text: str, primary_voice: str, gender: str, rate: str, pitch: str, output_path: str):
-    backup_voice = "en-US-GuyNeural" if gender == "male" else "en-US-JennyNeural"
-    voices_to_try = [primary_voice, backup_voice, "en-US-AriaNeural"]
+    backup_voice = "en-US-ChristopherNeural" if gender == "male" else "en-US-JennyNeural"
+    voices_to_try = (primary_voice, backup_voice)
 
     for attempt, v in enumerate(voices_to_try):
         try:
@@ -64,9 +64,8 @@ def _synthesize_with_fallback(text: str, primary_voice: str, gender: str, rate: 
             if os.path.exists(output_path) and os.path.getsize(output_path) > 500:
                 return
         except Exception:
-            time.sleep(1.5 + attempt)
+            time.sleep(1.2 + attempt)
 
-    # Automatic gTTS fallback if Edge-TTS temporarily blocks the cloud IP
     tld = "co.uk" if gender == "male" else "com"
     tts = gTTS(text=text, lang="en", tld=tld, slow=False)
     tts.save(output_path)
@@ -74,18 +73,7 @@ def _synthesize_with_fallback(text: str, primary_voice: str, gender: str, rate: 
 def generate_scene_voices(script_data: dict, output_dir: str, voice_accent: str = "Global (Multilingual)") -> dict:
     os.makedirs(output_dir, exist_ok=True)
     speaker_voice_cache = {}
-
-    for scene in script_data.get("scenes", []):
-        scene_num = scene["scene_number"]
-        speaker = scene.get("speaker", "Narrator")
-        gender = scene.get("gender", "male").lower()
-        if gender not in ("male", "female"):
-            gender = "male"
-
-        emotion = scene.get("emotion", "default").lower()
-        dialogue = scene.get("dialogue", "").strip()
-
-            char_genders = {k.lower(): v.lower() for k, v in (script_data.get("character_genders") or {}).items()}
+    char_genders = {k.lower(): v.lower() for k, v in (script_data.get("character_genders") or {}).items()}
     female_names = {"clara", "sarah", "sara", "anna", "emma", "maya", "elena", "ayesha", "fatima", "zara", "maria", "sophia", "lily"}
 
     for scene in script_data.get("scenes", ()):
@@ -93,7 +81,6 @@ def generate_scene_voices(script_data: dict, output_dir: str, voice_accent: str 
         speaker = (scene.get("active_speaker") or scene.get("speaker") or "Narrator").strip()
         sp_low = speaker.lower()
 
-        # 1. Resolve gender strictly from character_genders dict first, then scene tag, then name heuristic
         if sp_low in char_genders and char_genders[sp_low] in ("male", "female"):
             gender = char_genders[sp_low]
         elif sp_low in female_names:
@@ -103,18 +90,20 @@ def generate_scene_voices(script_data: dict, output_dir: str, voice_accent: str 
             if gender not in ("male", "female"):
                 gender = "male"
 
+        emotion = scene.get("emotion", "default").lower()
+        dialogue = scene.get("dialogue", "").strip()
 
-        if speaker not in speaker_voice_cache:
+        if sp_low not in speaker_voice_cache:
             if voice_accent == "South Asian / Desi English":
-                speaker_voice_cache[speaker] = "en-IN-PrabhatNeural" if gender == "male" else "en-IN-NeerjaNeural"
+                speaker_voice_cache[sp_low] = "en-IN-PrabhatNeural" if gender == "male" else "en-IN-NeerjaNeural"
             elif voice_accent == "British Cinematic":
-                speaker_voice_cache[speaker] = "en-GB-RyanNeural" if gender == "male" else "en-GB-SoniaNeural"
+                speaker_voice_cache[sp_low] = "en-GB-RyanNeural" if gender == "male" else "en-GB-SoniaNeural"
             else:
-                speaker_voice_cache[speaker] = VOICE_PROFILES[gender].get(
+                speaker_voice_cache[sp_low] = VOICE_PROFILES[gender].get(
                     emotion, VOICE_PROFILES[gender]["default"]
                 )
 
-        voice = speaker_voice_cache[speaker]
+        voice = speaker_voice_cache[sp_low]
         prosody = EMOTION_PROSODY.get(emotion, EMOTION_PROSODY["default"])
         audio_path = os.path.join(output_dir, f"scene_{scene_num:02d}_voice.mp3")
 
@@ -141,6 +130,6 @@ def generate_scene_voices(script_data: dict, output_dir: str, voice_accent: str 
 
         scene["audio_path"] = audio_path
         scene["duration"] = duration
-        time.sleep(0.4)
+        time.sleep(0.3)
 
     return script_data
