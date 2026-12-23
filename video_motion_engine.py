@@ -257,3 +257,28 @@ def _generate_via_huggingface(prompt: str, width: int, height: int, hf_token: st
     except Exception:
         pass
     return None
+
+def generate_scene_videos(script_data: dict, output_dir: str, colab_gpu_url: str = "", api_key: str = "", image_api_key: str = "", progress_callback=None) -> dict:
+    os.makedirs(output_dir, exist_ok=True)
+    width, height = get_resolution(script_data.get("aspect_ratio", "16:9"))
+    global_style = script_data.get("global_style_constant") or script_data.get("style_bible", "Cinematic 3D Animation")
+    characters = script_data.get("characters", {})
+    scenes = list(script_data.get("scenes") or ())
+    locked_seed = random.randint(10000, 89999)
+
+    for idx, scene in enumerate(scenes):
+        scene_num = scene["scene_number"]
+        clip_path = os.path.join(output_dir, f"scene_{scene_num:02d}_clip.mp4")
+
+        if progress_callback:
+            progress_callback(idx, len(scenes), f"Rendering 3D depth-parallax scene {scene_num}/{len(scenes)}...")
+
+        _render_depth_parallax_motion_clip(scene, characters, global_style, width, height, clip_path, locked_seed, api_key=api_key, image_api_key=image_api_key)
+
+        if not _validate_video_file(clip_path):
+            raise RuntimeError(f"Asset validation failed for Scene {scene_num}: invalid video output.")
+
+        scene["video_clip_path"] = clip_path
+        scene["render_mode"] = "Standalone 3D Depth-Parallax Engine"
+
+    return script_data
