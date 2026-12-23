@@ -37,34 +37,65 @@ def _validate_video_file(video_path: str) -> bool:
 def _build_strict_env_constraints(scene: dict) -> tuple[str, str]:
     setting = (scene.get("setting_type") or "OUTDOOR_EXTERIOR").upper()
     weather = (scene.get("weather_state") or "DRIVING_RAIN_STORM").upper()
+    shot_cat = (scene.get("shot_category") or "DIALOGUE_ACTING").upper()
+
     pos_tags = list()
-    neg_tags = list(["empty room", "still life object", "ceramic pitcher", "table without people", "anime style shift", "watermark", "text", "blurry", "ghosting", "cutout"])
+    neg_tags = list(["pasted cutout", "green screen halo", "floating head", "distorted hands", "full body wide shot", "hair length change", "watermark", "text", "blurry"])
+
+    if shot_cat == "EVENT_ENVIRONMENT":
+        pos_tags.append("dramatic wide cinematic event shot, rich atmospheric depth")
+        neg_tags.extend(["smiling portrait", "talking head closeup", "looking at camera smiling"])
+    else:
+        pos_tags.append("chest-up medium close-up portrait, authentic serious dramatic expression, unified background lighting")
+        neg_tags.extend(["smiling happily", "grinning", "empty room without person", "still life object"])
 
     if setting == "INDOOR_INTERIOR":
-        pos_tags.append("strictly inside enclosed interior room, wooden walls, warm lantern glow")
-        neg_tags.extend(["ocean waves", "sea cave", "open sky", "outdoor beach", "cliffs", "stars"])
+        pos_tags.append("strictly inside enclosed interior architecture, walls, warm lantern light")
+        neg_tags.extend(["open ocean waves", "sea cave", "outdoor beach", "open sky", "stars"])
     else:
-        pos_tags.append("outdoor exterior coastal environment")
+        pos_tags.append("outdoor exterior coastal setting")
         neg_tags.extend(["indoor living room", "bedroom"])
 
     if weather == "THICK_MIDNIGHT_FOG":
-        pos_tags.append("dense pitch-black midnight fog, heavy mist, zero visibility sky")
-        neg_tags.extend(["clear starry sky", "bright stars", "golden sunset", "sunny day", "blue sky"])
+        pos_tags.append("dense pitch-black midnight fog, heavy mist, dark moody atmosphere")
+        neg_tags.extend(["clear starry sky", "bright daylight", "golden sunny sky", "blue sky"])
     elif weather == "DRIVING_RAIN_STORM":
-        pos_tags.append("dark stormy midnight gale, heavy pouring rain, dark storm clouds")
-        neg_tags.extend(["sunny sky", "golden sunset", "calm clear weather", "stars"])
+        pos_tags.append("dark stormy midnight gale, heavy pouring rain, storm clouds")
+        neg_tags.extend(["sunny sky", "golden sunset", "bright daylight", "calm clear weather"])
     elif weather == "WARM_LANTERN_INTERIOR":
-        pos_tags.append("dim moody candle and oil-lantern interior lighting, deep shadows")
-        neg_tags.extend(["daylight", "sunbeams", "outdoor ocean"])
+        pos_tags.append("moody warm oil-lantern interior lighting, deep realistic shadows")
+        neg_tags.extend(["bright daylight", "sunbeams"])
 
     return ", ".join(pos_tags), ", ".join(neg_tags)
+
+def _generate_via_huggingface(prompt: str, width: int, height: int, seed: int, hf_token: str):
+    if not hf_token or not hf_token.startswith("hf_"):
+        return None
+    api_url = "https://" + "router.huggingface.co" + "/hf-inference/models/black-forest-labs/FLUX.1-schnell"
+    headers = {"Authorization": f"Bearer {hf_token}", "Content-Type": "application/json"}
+    payload = {
+        "inputs": prompt[:480],
+        "parameters": {"width": min(width, 1024), "height": min(height, 1024), "seed": seed},
+    }
+    for attempt in range(3):
+        try:
+            resp = requests.post(api_url, headers=headers, json=payload, timeout=70)
+            if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
+                img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
+                resized = img.resize((width, height), Image.Resampling.LANCZOS)
+                if _validate_image_quality(resized):
+                    return resized
+        except Exception:
+            pass
+        time.sleep(2 + attempt * 2)
+    return None
 
 def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: str):
     if not api_key:
         return None
     client = genai.Client(api_key=api_key)
     aspect_hint = "vertical 9:16 portrait framing" if height > width else ("square 1:1 framing" if height == width else "widescreen 16:9 cinema framing")
-    full_prompt = f"Generate a single full-bleed cinematic image ({aspect_hint}) with no borders or text: {prompt}"
+    full_prompt = f"Generate a single full-bleed cinematic frame ({aspect_hint}) with no borders or text: {prompt}"
 
     for model_name in ("gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"):
         try:
@@ -88,17 +119,14 @@ def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: s
 def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, height: int, seed: int, scene_num: int, api_key: str = "", image_api_key: str = "") -> Image.Image:
     full_query = f"{prompt}. Avoid: {negative_prompt}"
 
-    # 1. Try Hugging Face Free Router if hf_ token provided
-    hf_img = _generate_via_huggingface(full_query, width, height, image_api_key)
+    hf_img = _generate_via_huggingface(full_query, width, height, seed, image_api_key)
     if hf_img is not None:
         return hf_img
 
-    # 2. Try Gemini Native Image if billing-enabled key
     gemini_img = _generate_via_gemini_native(full_query, width, height, api_key)
     if gemini_img is not None:
         return gemini_img
 
-    # 3. Try Pollinations (authenticated gen.pollinations.ai if key provided, or public image.pollinations.ai)
     encoded = urllib.parse.quote(full_query[:440])
     req_h = int(height * 1.08)
     headers = {"User-Agent": "Mozilla/5.0"}
@@ -109,9 +137,9 @@ def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, heig
         base_host = "https://" + "image." + "pollinations.ai"
 
     models = ("flux", "turbo")
-    for attempt in range(5):
+    for attempt in range(4):
         model_name = models[attempt % len(models)]
-        cur_seed = seed + (attempt * 31)
+        cur_seed = seed + (attempt * 37)
         url = base_host + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
         try:
             resp = requests.get(url, headers=headers, timeout=85)
@@ -124,9 +152,9 @@ def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, heig
                     return resized
         except Exception:
             pass
-        time.sleep(6 + attempt * 3)
+        time.sleep(5 + attempt * 3)
 
-    raise RuntimeError(f"Asset Validation Gate halted Scene {scene_num}: add a free Pollinations or Hugging Face key in the sidebar to bypass shared IP rate limits.")
+    raise RuntimeError(f"Asset Validation Gate halted Scene {scene_num}: image endpoints timed out after retries.")
 
 def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.ndarray:
     wav_tmp = audio_path + ".tmp.wav"
@@ -147,31 +175,43 @@ def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.
         finally:
             os.remove(wav_tmp)
     return np.clip(envelope * 2.2, 0.0, 1.0)
-    
-def _render_depth_parallax_motion_clip(scene: dict, characters: dict, global_style: str, width: int, height: int, output_clip: str, locked_seed: int, api_key: str = "", image_api_key: str = ""):
+
+def _render_unified_cinema_clip(scene: dict, characters: dict, global_style: str, width: int, height: int, output_clip: str, base_seed: int, api_key: str = "", image_api_key: str = ""):
     fps = 24
     duration = scene["duration"]
     total_frames = max(int(duration * fps), 24)
     scene_num = scene["scene_number"]
 
-    subject = scene.get("on_screen_subject") or scene.get("active_speaker", "Narrator")
-    if subject.lower() == "narrator" and characters:
-        subject = next(iter(characters.keys()))
-    char_desc = characters.get(subject, "")
+    # Unique per-scene seed so backgrounds NEVER recycle across shots
+    scene_seed = base_seed + (scene_num * 1009)
 
-    camera_angle = scene.get("camera_angle", "medium_closeup")
+    shot_cat = (scene.get("shot_category") or "DIALOGUE_ACTING").upper()
+    speaker = scene.get("active_speaker", "Narrator")
+    if speaker.lower() == "narrator":
+        shot_cat = "EVENT_ENVIRONMENT"
+
+    location = scene.get("location_setting", "coastal lighthouse")
     pos_env, neg_env = _build_strict_env_constraints(scene)
     visual_anchors = scene.get("visual_anchors", "")
 
-    unified_prompt = (
-        f"{global_style}. {camera_angle} shot featuring {subject} ({char_desc}) clearly visible in foreground. "
-        f"{pos_env}. {visual_anchors}. {scene.get('video_motion_prompt', '')}, "
-        "single unified scene, rich depth of field, sharp focus"
-    )
+    if shot_cat == "EVENT_ENVIRONMENT":
+        unified_prompt = (
+            f"{global_style}. Location: {location}. {pos_env}. "
+            f"Cinematic event scene: {visual_anchors}. {scene.get('video_motion_prompt', '')}, "
+            "unified full-frame composition, dramatic lighting, sharp focus"
+        )
+    else:
+        subject = scene.get("on_screen_subject") or speaker
+        char_desc = characters.get(subject, "")
+        unified_prompt = (
+            f"{global_style}. Location: {location}. Chest-up medium close-up portrait of {subject} ({char_desc}). "
+            f"{pos_env}. {visual_anchors}. {scene.get('video_motion_prompt', '')}, "
+            "unified full-frame composition, natural depth of field, integrated lighting, sharp focus"
+        )
 
-    canvas_w = int(width * 1.18)
-    canvas_h = int(height * 1.14)
-    base_img = _fetch_verified_ai_frame(unified_prompt, neg_env, canvas_w, canvas_h, seed=locked_seed, scene_num=scene_num, api_key=api_key, image_api_key=image_api_key)
+    canvas_w = int(width * 1.16)
+    canvas_h = int(height * 1.12)
+    base_img = _fetch_verified_ai_frame(unified_prompt, neg_env, canvas_w, canvas_h, seed=scene_seed, scene_num=scene_num, api_key=api_key, image_api_key=image_api_key)
 
     y_norm = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
     x_norm = np.linspace(-1.0, 1.0, width, dtype=np.float32)[None, :]
@@ -183,7 +223,7 @@ def _render_depth_parallax_motion_clip(scene: dict, characters: dict, global_sty
     if setting == "INDOOR_INTERIOR" and env_fx in ("storm_rain", "ocean_spray"):
         env_fx = "none"
 
-    rng = random.Random(locked_seed + scene_num)
+    rng = random.Random(scene_seed)
     particles = list()
     if env_fx != "none":
         count = 50 if env_fx == "storm_rain" else 22
@@ -208,8 +248,10 @@ def _render_depth_parallax_motion_clip(scene: dict, characters: dict, global_sty
         voice_amp = float(speech_env[f_idx])
 
         prog = t if direction == 1 else (1.0 - t)
-        shift_x = (prog * max_shift_x * 0.55) + (depth_weight * prog * max_shift_x * 0.42)
-        shift_y = (max_shift_y * 0.5) + np.sin(sec * 1.7) * (max_shift_y * 0.25) - (depth_weight * voice_amp * 8.0)
+        # Organic head-nod / breathing micro-motion + 3D depth parallax
+        head_nod = math.sin(sec * 2.4) * (3.0 + voice_amp * 5.0)
+        shift_x = (prog * max_shift_x * 0.52) + (depth_weight * prog * max_shift_x * 0.44) + math.sin(sec * 1.3) * 4.0
+        shift_y = (max_shift_y * 0.5) + np.sin(sec * 1.6) * (max_shift_y * 0.22) - (depth_weight * (voice_amp * 7.0 + head_nod))
 
         sample_x = np.clip((grid_x + shift_x).astype(np.int32), 0, canvas_w - 1)
         sample_y = np.clip((grid_y + shift_y).astype(np.int32), 0, canvas_h - 1)
@@ -217,7 +259,7 @@ def _render_depth_parallax_motion_clip(scene: dict, characters: dict, global_sty
         frame = Image.fromarray(warped_rgb, mode="RGB").convert("RGBA")
 
         if setting == "INDOOR_INTERIOR":
-            flicker = 1.0 + math.sin(sec * 6.5) * 0.03 + (voice_amp * 0.04)
+            flicker = 1.0 + math.sin(sec * 6.5) * 0.03 + (voice_amp * 0.035)
             frame = ImageEnhance.Brightness(frame).enhance(flicker)
         elif env_fx == "storm_rain" and abs(math.sin(sec * 3.1)) > 0.985:
             frame = ImageEnhance.Brightness(frame).enhance(1.25)
@@ -241,44 +283,27 @@ def _render_depth_parallax_motion_clip(scene: dict, characters: dict, global_sty
     proc.stdin.close()
     proc.wait()
 
-def _generate_via_huggingface(prompt: str, width: int, height: int, hf_token: str):
-    if not hf_token or not hf_token.startswith("hf_"):
-        return None
-    api_url = "https://" + "router.huggingface.co" + "/hf-inference/models/black-forest-labs/FLUX.1-schnell"
-    headers = {"Authorization": f"Bearer {hf_token}", "Content-Type": "application/json"}
-    payload = {"inputs": prompt[:450], "parameters": {"width": min(width, 1024), "height": min(height, 1024)}}
-    try:
-        resp = requests.post(api_url, headers=headers, json=payload, timeout=60)
-        if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
-            img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
-            resized = img.resize((width, height), Image.Resampling.LANCZOS)
-            if _validate_image_quality(resized):
-                return resized
-    except Exception:
-        pass
-    return None
-
 def generate_scene_videos(script_data: dict, output_dir: str, colab_gpu_url: str = "", api_key: str = "", image_api_key: str = "", progress_callback=None) -> dict:
     os.makedirs(output_dir, exist_ok=True)
     width, height = get_resolution(script_data.get("aspect_ratio", "16:9"))
     global_style = script_data.get("global_style_constant") or script_data.get("style_bible", "Cinematic 3D Animation")
     characters = script_data.get("characters", {})
     scenes = list(script_data.get("scenes") or ())
-    locked_seed = random.randint(10000, 89999)
+    base_seed = random.randint(10000, 89999)
 
     for idx, scene in enumerate(scenes):
         scene_num = scene["scene_number"]
         clip_path = os.path.join(output_dir, f"scene_{scene_num:02d}_clip.mp4")
 
         if progress_callback:
-            progress_callback(idx, len(scenes), f"Rendering 3D depth-parallax scene {scene_num}/{len(scenes)}...")
+            progress_callback(idx, len(scenes), f"Rendering unique scene {scene_num}/{len(scenes)}...")
 
-        _render_depth_parallax_motion_clip(scene, characters, global_style, width, height, clip_path, locked_seed, api_key=api_key, image_api_key=image_api_key)
+        _render_unified_cinema_clip(scene, characters, global_style, width, height, clip_path, base_seed, api_key=api_key, image_api_key=image_api_key)
 
         if not _validate_video_file(clip_path):
             raise RuntimeError(f"Asset validation failed for Scene {scene_num}: invalid video output.")
 
         scene["video_clip_path"] = clip_path
-        scene["render_mode"] = "Standalone 3D Depth-Parallax Engine"
+        scene["render_mode"] = "Unified Full-Frame 3D Cinema"
 
     return script_data
