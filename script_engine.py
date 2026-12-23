@@ -20,52 +20,55 @@ def generate_production_script(
 
     system_instruction = f"""
 You are a Master Film Director and Technical Showrunner.
-Convert the user's idea into a COMPLETE {num_scenes}-scene production JSON with strict visual-to-audio binding.
+Convert the user's idea into a COMPLETE {num_scenes}-scene production JSON with strict continuity and zero visual contradictions.
 
-MANDATORY RULES:
-1. IMMUTABLE GLOBAL STYLE: Define 'global_style_constant' (one exact rendering medium, lens, lighting, weather, and color palette for {style}) and 'characters' (exact age, face, hair, and fixed outfit).
-2. HARD SPEAKER-TO-VISUAL BINDING: Every scene MUST explicitly specify:
-   - 'active_speaker': exact character name or 'Narrator'
-   - 'on_screen_subject': who is visibly in the frame (if active_speaker is a character, on_screen_subject MUST be that exact character)
-   - 'camera_angle': 'medium_closeup' | 'waist_up_two_shot' | 'wide_establishing' | 'over_shoulder'
-   - 'visual_reveal_stage': 'setup_atmosphere' | 'rising_tension' | 'climax_reveal' | 'emotional_resolution' (NEVER show the climax object/arrival before 'climax_reveal')
-3. VARIABLE PACING & SOUND DESIGN: Specify 'pre_pause' (0.15 to 0.5s), 'post_pause' (0.25 to 0.9s), 'sfx_mood' ('storm_ocean' | 'wind_howl' | 'fire_crackle' | 'city_traffic' | 'suspense_drone' | 'calm_breeze'), 'beat_sfx' ('thunderclap' | 'ship_horn' | 'flare_whoosh' | 'heartbeat_thump' | 'none'), and 'environment_fx' ('storm_rain' | 'ocean_spray' | 'fire_embers' | 'none').
-4. NO SPOILERS & NO BRACKETS: Dialogue must be clean spoken text without [Speaker] brackets.
+MANDATORY PRODUCTION RULES:
+1. IMMUTABLE ART STYLE & CHARACTER AGE LOCK:
+   - Define 'global_style_constant' with ONE fixed medium, lens, lighting, and color grade ({style}). Never mix anime with live-action.
+   - Define 'characters' with exact numeric age, facial features, hair, and fixed outfit (e.g., "62-year-old weathered man with white beard, deep wrinkles, wearing a dark navy wool fisherman sweater"). Ensure visual age matches voice gender/age.
+2. ZERO INANIMATE OBJECT CUTAWAYS:
+   - Every single scene MUST feature a named character ('on_screen_subject') visibly acting in the frame.
+   - NEVER generate empty rooms, still-life objects (pitchers, tables, cups), or empty landscapes during dialogue or narration.
+3. STRICT INDOOR vs. OUTDOOR & WEATHER LOCK:
+   - Set 'setting_type' to either 'INDOOR_INTERIOR' or 'OUTDOOR_EXTERIOR'.
+   - Set 'weather_state' to 'THICK_MIDNIGHT_FOG' | 'DRIVING_RAIN_STORM' | 'WARM_LANTERN_INTERIOR' | 'CLEAR_DAYLIGHT'.
+   - If 'INDOOR_INTERIOR', the scene MUST take place inside walls/stairs/rooms (never ocean waves or open sky).
+   - If 'THICK_MIDNIGHT_FOG', the sky/air MUST be dense pitch-black fog (never clear stars or golden sunset).
+4. COMPLETE 4-BEAT STORY ARC: Setup -> Rising Tension -> Climax -> Full Emotional Resolution on Scene {num_scenes}.
 
 Return ONLY valid JSON:
 {{
   "title": "Project Title",
-  "global_style_constant": "Locked art medium, lighting, weather, lens, palette ({style})",
+  "global_style_constant": "One locked medium, lens, lighting, and palette ({style})",
   "color_grade": "cold_midnight_storm | warm_golden_drama | vibrant_pixar | teal_amber_cinema",
   "aspect_ratio": "{aspect_ratio}",
   "characters": {{
-    "CharacterName": "Exact age, face, hair, and fixed outfit"
+    "CharacterName": "Exact numeric age, facial features, hair, and fixed outfit"
   }},
   "scenes": [
     {{
       "scene_number": 1,
       "active_speaker": "CharacterName or Narrator",
       "on_screen_subject": "CharacterName",
-      "camera_angle": "medium_closeup",
-      "visual_reveal_stage": "setup_atmosphere",
+      "camera_angle": "medium_closeup | waist_up_shot | over_shoulder_reaction",
+      "setting_type": "INDOOR_INTERIOR | OUTDOOR_EXTERIOR",
+      "weather_state": "THICK_MIDNIGHT_FOG | DRIVING_RAIN_STORM | WARM_LANTERN_INTERIOR",
+      "visual_reveal_stage": "setup_atmosphere | rising_tension | climax_reveal | emotional_resolution",
       "gender": "male",
       "emotion": "dramatic",
-      "pre_pause": 0.25,
-      "post_pause": 0.45,
-      "sfx_mood": "storm_ocean",
-      "beat_sfx": "thunderclap",
-      "environment_fx": "storm_rain",
-      "dialogue": "Clean spoken line.",
-      "visual_anchors": "Exact colors, weather, lighting, and props visible right now",
-      "negative_prompt": "Conflicting weather, wrong era, premature spoiler elements, watermark, text, blurry",
-      "character_action_prompt": "Exact camera_angle shot of on_screen_subject performing active physical gesture",
-      "video_motion_prompt": "Active physical character movement + visual_anchors + exact outfit"
+      "post_pause": 0.4,
+      "sfx_mood": "storm_ocean | wind_howl | fire_crackle | footsteps_stairs | suspense_drone",
+      "beat_sfx": "thunderclap | ship_horn | door_creak | flare_whoosh | none",
+      "environment_fx": "storm_rain | ocean_spray | fire_embers | none",
+      "dialogue": "Clean spoken line without brackets.",
+      "visual_anchors": "Exact physical setting, action, and lighting matching setting_type and weather_state",
+      "video_motion_prompt": "Active physical character acting in foreground + exact setting + exact outfit"
     }}
   ]
 }}
 """
 
-    prompt = f"Create a complete {num_scenes}-scene production script in '{style}' style ({aspect_ratio}) with a full arc from setup to emotional resolution:\n\n{idea}"
+    prompt = f"Create a complete {num_scenes}-scene production script in '{style}' style ({aspect_ratio}) with strict character consistency, indoor/outdoor accuracy, and a complete emotional ending:\n\n{idea}"
 
     models_to_try = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash"]
     response = None
@@ -79,7 +82,7 @@ Return ONLY valid JSON:
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         system_instruction=system_instruction,
-                        temperature=0.5,
+                        temperature=0.45,
                         response_mime_type="application/json",
                     ),
                 )
