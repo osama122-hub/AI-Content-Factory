@@ -16,7 +16,9 @@ def _clean_cinema_caption(dialogue: str, max_chars_per_line: int = 34) -> str:
     wrapped = textwrap.fill(cleaned, width=max_chars_per_line)
     lines = wrapped.splitlines()
     if len(lines) > 2:
-        lines = [lines[0], " ".join(lines[1:])]
+        first_line = next(iter(lines))
+        rest = " ".join(lines[1:])
+        lines = [first_line, rest]
     return "\n".join(lines)
 
 def _create_scene_srt(scene: dict, srt_path: str, is_vertical: bool = False) -> bool:
@@ -38,7 +40,6 @@ def _create_scene_srt(scene: dict, srt_path: str, is_vertical: bool = False) -> 
     return True
 
 def _get_color_grade_filter(color_grade: str) -> str:
-    """Applies a uniform LUT-style color grade so all scenes match the exact same visual mood."""
     grade = (color_grade or "teal_amber_cinema").lower()
     if grade == "cold_midnight_storm":
         return "eq=contrast=1.08:brightness=-0.03:saturation=0.92,colorbalance=bs=0.08:bm=0.05:rs=-0.04"
@@ -49,7 +50,6 @@ def _get_color_grade_filter(color_grade: str) -> str:
     return "eq=contrast=1.06:saturation=1.05,colorbalance=bs=0.04:rs=0.03"
 
 def _build_sfx_and_beat_filter(sfx_mood: str, beat_sfx: str, duration: float) -> str:
-    """Synthesizes continuous environmental SFX plus reactive story-beat sound effects."""
     mood = (sfx_mood or "calm_breeze").lower()
     beat = (beat_sfx or "none").lower()
 
@@ -86,19 +86,20 @@ def assemble_final_movie(
     add_ambience: bool = True,
 ) -> str:
     os.makedirs(output_dir, exist_ok=True)
-    scenes = script_data.get("scenes", [])
+    scenes = list(script_data.get("scenes") or ())
     if not scenes:
         raise ValueError("No scenes found in script_data to assemble.")
 
     is_vertical = script_data.get("aspect_ratio", "16:9") == "9:16"
     color_grade = script_data.get("color_grade", "teal_amber_cinema")
     grade_filter = _get_color_grade_filter(color_grade)
-    processed_clips = []
+    processed_clips = list()
 
     for idx, scene in enumerate(scenes):
         scene_num = scene["scene_number"]
         raw_clip = scene["video_clip_path"]
         duration = float(scene.get("duration", 3.0))
+        post_pause = float(scene.get("post_pause", 0.35))
         sfx_mood = scene.get("sfx_mood", "calm_breeze")
         beat_sfx = scene.get("beat_sfx", "none")
         is_last_scene = idx == (len(scenes) - 1)
@@ -121,12 +122,12 @@ def assemble_final_movie(
                 )
                 vf_filters.append(f"subtitles='{escaped_srt}':force_style='{style_str}'")
 
-        # Add a 1.2s dramatic hold + smooth 0.8s fade-out at the very end of the final scene
-        extra_hold = 1.2 if is_last_scene else 0.0
+        # Dramatic pacing pause after each line + 1.2s hold and smooth fade-out at the end
+        extra_hold = (post_pause + 1.0) if is_last_scene else post_pause
         total_out_dur = duration + extra_hold
+        vf_filters.append(f"tpad=stop_mode=clone:stop_duration={extra_hold}")
         if is_last_scene:
             fade_start = max(0.5, total_out_dur - 0.85)
-            vf_filters.append(f"tpad=stop_mode=clone:stop_duration={extra_hold}")
             vf_filters.append(f"fade=t=out:st={fade_start}:d=0.85")
 
         vf_chain = ",".join(vf_filters)
