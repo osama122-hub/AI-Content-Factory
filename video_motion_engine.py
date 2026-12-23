@@ -158,7 +158,6 @@ def _render_colab_gpu_clip(
 def _render_unified_fullframe_clip(
     scene: dict, characters: dict, global_style: str, width: int, height: int, output_clip: str, locked_seed: int
 ):
-    """Unified full-frame composition (zero sprite cutout pasting or ghosting halos)."""
     fps = 24
     duration = scene["duration"]
     total_frames = max(int(duration * fps), 24)
@@ -210,6 +209,38 @@ def _render_unified_fullframe_clip(
 
     max_shift_x = canvas_w - width
     max_shift_y = canvas_h - height
+    direction = 1 if scene_num % 2 == 1 else -1
+
+    for f_idx in range(total_frames):
+        t = f_idx / max(1, total_frames - 1)
+        sec = f_idx / fps
+        voice_amp = float(speech_env[f_idx])
+
+        prog = t if direction == 1 else (1.0 - t)
+        cx = int(prog * max_shift_x)
+        cy = int((max_shift_y * 0.5) + math.sin(sec * 1.5) * (max_shift_y * 0.25) - (voice_amp * 4))
+        cy = max(0, min(max_shift_y, cy))
+
+        frame = base_img.crop((cx, cy, cx + width, cy + height)).copy()
+
+        if particles:
+            fx_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            fx_draw = ImageDraw.Draw(fx_layer)
+            for p in particles:
+                p["x"] = (p["x"] + p["vx"]) % width
+                p["y"] = (p["y"] + p["vy"]) % height
+                px, py = int(p["x"]), int(p["y"])
+                if env_fx == "storm_rain":
+                    fx_draw.line([(px, py), (px - 5, py + p["len"])], fill=(200, 220, 245, p["alpha"]), width=1)
+                elif env_fx == "fire_embers":
+                    pr = p["r"]
+                    fx_draw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(255, 145, 50, p["alpha"]))
+            frame = Image.alpha_composite(frame, fx_layer)
+
+        proc.stdin.write(frame.convert("RGB").tobytes())
+
+    proc.stdin.close()
+    proc.wait()
 
 def generate_scene_videos(script_data: dict, output_dir: str, colab_gpu_url: str = "", api_key: str = "", progress_callback=None) -> dict:
     os.makedirs(output_dir, exist_ok=True)
