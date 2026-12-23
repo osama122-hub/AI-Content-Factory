@@ -207,3 +207,32 @@ if "final_mp4" in st.session_state and os.path.exists(st.session_state["final_mp
             mime="application/json",
             use_container_width=True,
         )
+
+    st.subheader("🎞️ Scene-by-Scene Manifest & 1-Click Regenerate")
+    for idx, scene in enumerate(script_data.get("scenes", ())):
+        with st.expander(
+            f"Scene {scene['scene_number']} — {scene.get('active_speaker', 'Narrator')} ({scene.get('duration', 0):.1f}s) | {scene.get('render_mode', '')}"
+        ):
+            st.write(f"**Dialogue:** \"{scene.get('dialogue', '')}\"")
+            st.write(f"**Action & Lighting Lock:** `{scene.get('action_verb', '')}` | Cue: `{scene.get('required_color_cue', 'none')}`")
+            if os.path.exists(scene.get("video_clip_path", "")):
+                st.video(scene["video_clip_path"])
+
+            if st.button(f"🔄 Regenerate Scene {scene['scene_number']} & Re-Export Master", key=f"regen_{scene['scene_number']}"):
+                with st.spinner(f"Re-rendering Scene {scene['scene_number']} with new seed & rebuilding master cut..."):
+                    new_seed = random.randint(10000, 99999)
+                    render_single_scene_clip(
+                        script_data=script_data,
+                        scene=scene,
+                        output_dir=st.session_state["work_dir"],
+                        base_seed=new_seed,
+                        api_key=api_key.strip(),
+                        image_api_key=image_api_key.strip().strip("'\""),
+                    )
+                    st.session_state["final_mp4"] = assemble_final_movie(
+                        script_data=script_data,
+                        output_dir=st.session_state["work_dir"],
+                        burn_subtitles=burn_subtitles,
+                        add_ambience=add_ambience,
+                    )
+                    st.rerun()
