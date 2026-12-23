@@ -29,7 +29,13 @@ with st.sidebar:
         "High-energy Foodpanda-style action comedy commercial",
         "Modern 2D Anime action style",
         "Sleek corporate & tech brand explainer",
-    ])
+        image_api_key = st.text_input(
+        "Free Image API Key (Pollinations or Hugging Face)",
+        value="",
+        type="password",
+        help="Optional free key from enter.pollinations.ai or huggingface.co/settings/tokens to prevent rate limits.",
+    )
+
     aspect_ratio = st.selectbox("Format / Aspect Ratio", ["16:9", "9:16", "1:1"])
     num_scenes = st.slider("Number of Scenes", min_value=3, max_value=8, value=4)
     voice_accent = st.selectbox("Voice Accent Profile", ["Global (Multilingual)", "South Asian / Desi English", "British Cinematic"])
