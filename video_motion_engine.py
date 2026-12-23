@@ -73,33 +73,33 @@ def _generate_via_huggingface(prompt: str, width: int, height: int, seed: int, h
     if not clean_token or not clean_token.startswith("hf_"):
         return None
 
+    client = InferenceClient(token=clean_token)
     hf_models = (
         "black-forest-labs/FLUX.1-schnell",
         "stabilityai/stable-diffusion-xl-base-1.0",
     )
-    headers = {"Authorization": f"Bearer {clean_token}", "Content-Type": "application/json"}
-    payload = {
-        "inputs": prompt[:480],
-        "parameters": {"width": min(width, 1024), "height": min(height, 1024), "seed": seed},
-    }
-
+    last_hf_err = ""
     for model_name in hf_models:
-        api_url = "https://" + "router.huggingface.co" + "/hf-inference/models/" + model_name
         for attempt in range(2):
             try:
-                resp = requests.post(api_url, headers=headers, json=payload, timeout=70)
-                if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
-                    img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
-                    resized = img.resize((width, height), Image.Resampling.LANCZOS)
-                    if _validate_image_quality(resized):
-                        return resized
-                elif resp.status_code in (401, 403):
-                    raise RuntimeError(f"Hugging Face token rejected ({resp.status_code}): enable 'Make calls to Inference Providers' on your HF token.")
-            except RuntimeError:
-                raise
-            except Exception:
-                pass
-            time.sleep(3 + attempt * 2)
+                img = client.text_to_image(
+                    prompt=prompt[:480],
+                    model=model_name,
+                    width=min(width, 1024),
+                    height=min(height, 1024),
+                )
+                if img is not None:
+                    rgba = img.convert("RGBA").resize((width, height), Image.Resampling.LANCZOS)
+                    if _validate_image_quality(rgba):
+                        return rgba
+            except Exception as e:
+                last_hf_err = str(e)
+                if "401" in last_hf_err or "403" in last_hf_err:
+                    raise RuntimeError(f"Hugging Face token permission error: {last_hf_err}")
+                time.sleep(2 + attempt * 2)
+
+    if last_hf_err:
+        print(f"HF Inference warning: {last_hf_err}")
     return None
 
 def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: str):
