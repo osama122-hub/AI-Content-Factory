@@ -11,7 +11,6 @@ def _format_srt_timestamp(seconds: float) -> str:
     return f"{hrs:02d}:{mins:02d}:{secs:02d},{millis:03d}"
 
 def _clean_cinema_caption(dialogue: str, max_chars_per_line: int = 34) -> str:
-    # Strip raw [Speaker] brackets or leading Name: prefixes
     cleaned = re.sub(r"^\[[^\]]+\]\s*", "", dialogue.strip())
     cleaned = re.sub(r"^[A-Za-z0-9_ ]{2,18}:\s*", "", cleaned)
     wrapped = textwrap.fill(cleaned, width=max_chars_per_line)
@@ -38,40 +37,47 @@ def _create_scene_srt(scene: dict, srt_path: str, is_vertical: bool = False) -> 
         f.write(f"1\n{start_ts} --> {end_ts}\n{caption}\n\n")
     return True
 
-def _build_sfx_filter(sfx_mood: str, duration: float) -> str:
-    """Synthesizes rich environmental SFX beds in FFmpeg without external audio files."""
+def _get_color_grade_filter(color_grade: str) -> str:
+    """Applies a uniform LUT-style color grade so all scenes match the exact same visual mood."""
+    grade = (color_grade or "teal_amber_cinema").lower()
+    if grade == "cold_midnight_storm":
+        return "eq=contrast=1.08:brightness=-0.03:saturation=0.92,colorbalance=bs=0.08:bm=0.05:rs=-0.04"
+    elif grade == "warm_golden_drama":
+        return "eq=contrast=1.06:saturation=1.08,colorbalance=rs=0.07:gs=0.02:bs=-0.05"
+    elif grade == "vibrant_pixar":
+        return "eq=contrast=1.07:saturation=1.16:brightness=0.02"
+    return "eq=contrast=1.06:saturation=1.05,colorbalance=bs=0.04:rs=0.03"
+
+def _build_sfx_and_beat_filter(sfx_mood: str, beat_sfx: str, duration: float) -> str:
+    """Synthesizes continuous environmental SFX plus reactive story-beat sound effects."""
     mood = (sfx_mood or "calm_breeze").lower()
+    beat = (beat_sfx or "none").lower()
+
     if mood == "storm_ocean":
-        # Low rolling surf + rhythmic wave swells + high wind hiss
-        return (
-            f"anoisesrc=color=brown:amplitude=0.18:r=44100:d={duration},"
-            "lowpass=f=420,tremolo=f=0.22:d=0.65[sfx]"
-        )
+        base_sfx = f"anoisesrc=color=brown:amplitude=0.18:r=44100:d={duration},lowpass=f=420,tremolo=f=0.22:d=0.65[base_sfx]"
     elif mood == "wind_howl":
-        return (
-            f"anoisesrc=color=pink:amplitude=0.14:r=44100:d={duration},"
-            "bandpass=f=520:w=280,tremolo=f=0.35:d=0.55[sfx]"
-        )
+        base_sfx = f"anoisesrc=color=pink:amplitude=0.14:r=44100:d={duration},bandpass=f=520:w=280,tremolo=f=0.35:d=0.55[base_sfx]"
     elif mood == "fire_crackle":
-        return (
-            f"anoisesrc=color=white:amplitude=0.06:r=44100:d={duration},"
-            "highpass=f=1400,tremolo=f=7.5:d=0.85[sfx]"
-        )
+        base_sfx = f"anoisesrc=color=white:amplitude=0.06:r=44100:d={duration},highpass=f=1400,tremolo=f=7.5:d=0.85[base_sfx]"
     elif mood == "city_traffic":
-        return (
-            f"anoisesrc=color=brown:amplitude=0.15:r=44100:d={duration},"
-            "lowpass=f=260[sfx]"
-        )
+        base_sfx = f"anoisesrc=color=brown:amplitude=0.15:r=44100:d={duration},lowpass=f=260[base_sfx]"
     elif mood == "suspense_drone":
-        return (
-            f"sine=frequency=55:sample_rate=44100:duration={duration},"
-            "volume=0.09,lowpass=f=180[sfx]"
-        )
+        base_sfx = f"sine=frequency=55:sample_rate=44100:duration={duration},volume=0.09,lowpass=f=180[base_sfx]"
     else:
-        return (
-            f"anoisesrc=color=pink:amplitude=0.06:r=44100:d={duration},"
-            "lowpass=f=350,tremolo=f=0.18:d=0.4[sfx]"
-        )
+        base_sfx = f"anoisesrc=color=pink:amplitude=0.06:r=44100:d={duration},lowpass=f=350,tremolo=f=0.18:d=0.4[base_sfx]"
+
+    if beat == "thunderclap":
+        one_shot = f"anoisesrc=color=brown:amplitude=0.45:r=44100:d={duration},lowpass=f=240,afade=t=out:st=0.15:d=1.6[beat]"
+    elif beat == "ship_horn":
+        one_shot = f"sine=frequency=110:sample_rate=44100:duration={duration},volume=0.22,lowpass=f=320,afade=t=in:st=0.2:d=0.3,afade=t=out:st=1.2:d=1.2[beat]"
+    elif beat == "flare_whoosh":
+        one_shot = f"anoisesrc=color=white:amplitude=0.25:r=44100:d={duration},bandpass=f=900:w=500,afade=t=out:st=0.05:d=0.9[beat]"
+    elif beat == "heartbeat_thump":
+        one_shot = f"sine=frequency=65:sample_rate=44100:duration={duration},volume=0.28,tremolo=f=1.6:d=0.95[beat]"
+    else:
+        return base_sfx.replace("[base_sfx]", "[sfx]")
+
+    return f"{base_sfx};{one_shot};[base_sfx][beat]amix=inputs=2:duration=first:dropout_transition=0[sfx]"
 
 def assemble_final_movie(
     script_data: dict,
@@ -85,16 +91,20 @@ def assemble_final_movie(
         raise ValueError("No scenes found in script_data to assemble.")
 
     is_vertical = script_data.get("aspect_ratio", "16:9") == "9:16"
+    color_grade = script_data.get("color_grade", "teal_amber_cinema")
+    grade_filter = _get_color_grade_filter(color_grade)
     processed_clips = []
 
-    for scene in scenes:
+    for idx, scene in enumerate(scenes):
         scene_num = scene["scene_number"]
         raw_clip = scene["video_clip_path"]
         duration = float(scene.get("duration", 3.0))
         sfx_mood = scene.get("sfx_mood", "calm_breeze")
+        beat_sfx = scene.get("beat_sfx", "none")
+        is_last_scene = idx == (len(scenes) - 1)
         norm_clip = os.path.join(output_dir, f"norm_{scene_num:02d}.mp4")
 
-        vf_filters = ["fps=24", "format=yuv420p"]
+        vf_filters = ["fps=24", grade_filter, "format=yuv420p"]
 
         if burn_subtitles:
             srt_path = os.path.join(output_dir, f"sub_{scene_num:02d}.srt")
@@ -111,16 +121,24 @@ def assemble_final_movie(
                 )
                 vf_filters.append(f"subtitles='{escaped_srt}':force_style='{style_str}'")
 
+        # Add a 1.2s dramatic hold + smooth 0.8s fade-out at the very end of the final scene
+        extra_hold = 1.2 if is_last_scene else 0.0
+        total_out_dur = duration + extra_hold
+        if is_last_scene:
+            fade_start = max(0.5, total_out_dur - 0.85)
+            vf_filters.append(f"tpad=stop_mode=clone:stop_duration={extra_hold}")
+            vf_filters.append(f"fade=t=out:st={fade_start}:d=0.85")
+
         vf_chain = ",".join(vf_filters)
 
         if add_ambience:
-            sfx_gen = _build_sfx_filter(sfx_mood, duration)
-            # Sidechain ducking: SFX lowers automatically when voice speaks, swells in pauses
+            sfx_gen = _build_sfx_and_beat_filter(sfx_mood, beat_sfx, total_out_dur)
+            af_tail = f",afade=t=out:st={max(0.5, total_out_dur - 0.85)}:d=0.85" if is_last_scene else ""
             filter_complex = (
                 f"{sfx_gen};"
-                "[0:a]aresample=44100,asplit=2[voice][sc];"
+                f"[0:a]aresample=44100,apad=pad_dur={extra_hold},asplit=2[voice][sc];"
                 "[sfx][sc]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=350[ducked_sfx];"
-                "[voice][ducked_sfx]amix=inputs=2:duration=first:dropout_transition=0[aout]"
+                f"[voice][ducked_sfx]amix=inputs=2:duration=first:dropout_transition=0{af_tail}[aout]"
             )
             cmd = [
                 "ffmpeg", "-y",
@@ -129,6 +147,7 @@ def assemble_final_movie(
                 "-vf", vf_chain,
                 "-map", "0:v",
                 "-map", "[aout]",
+                "-t", str(total_out_dur),
                 "-c:v", "libx264", "-preset", "fast",
                 "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
                 norm_clip,
@@ -138,6 +157,7 @@ def assemble_final_movie(
                 "ffmpeg", "-y",
                 "-i", raw_clip,
                 "-vf", vf_chain,
+                "-t", str(total_out_dur),
                 "-c:v", "libx264", "-preset", "fast",
                 "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
                 norm_clip,
