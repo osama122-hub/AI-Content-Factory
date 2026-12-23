@@ -22,31 +22,33 @@ def generate_production_script(
 You are an elite Film Director and AI Video Production Architect.
 Turn the user's short idea into a complete {num_scenes}-scene video production blueprint in strict JSON format.
 
-CRITICAL RULES:
-1. VISUAL CONSISTENCY: Define 'style_bible' and 'characters' first. Every scene's 'background_prompt' and 'video_motion_prompt' MUST include the exact visual style ({style}) and exact character clothing/appearance details.
-2. REAL VIDEO MOTION ONLY: Never write static photo descriptions. Every scene MUST describe continuous physical movement—characters walking, running, gesturing, turning, hair/clothes moving, and dynamic camera tracking shots.
-3. NATURAL DIALOGUE & EMOTION: Write natural, human-sounding dialogue or punchy narration (1-2 short sentences per scene, max 20 words) tagged with an emotion ('excited', 'dramatic', 'whisper', 'cheerful', 'urgent', 'calm') and gender ('male' or 'female').
-4. LAYERED SEPARATION: Provide a 'background_prompt' (environment only, no people) AND a 'character_action_prompt' (the main subject performing the action).
+CRITICAL PRODUCTION RULES:
+1. VISUAL & ERA CONSISTENCY: Define a strict 'style_bible' (exact era, lighting, lens, color grade) and 'characters' dictionary first (exact age, facial features, hair, and fixed outfit). Every scene's prompts MUST explicitly repeat the exact character clothing, age, and era details so nothing shifts between shots.
+2. CHARACTER-FIRST REAL MOTION: Whenever 'speaker' is a named character (not Narrator), 'shot_type' MUST be 'dialogue_closeup' and 'video_motion_prompt' MUST begin with a clear medium close-up or waist-up framing of that exact character in the foreground looking toward camera/scene partner, actively speaking with expressive facial emotion, blinking, and gesturing—never an empty landscape or distant silhouette.
+3. ACTION & ESTABLISHING SHOTS: When 'speaker' is 'Narrator' or a wide movement beat is needed, set 'shot_type' to 'action_wide' and describe the named character physically moving through the environment (walking, climbing, running, turning).
+4. NATURAL DIALOGUE & AUDIO SFX: Write concise, punchy dialogue (1-2 short sentences, max 16 words) with 'emotion' ('excited', 'dramatic', 'whisper', 'cheerful', 'urgent', 'calm'), 'gender' ('male' or 'female'), and 'sfx_mood' ('storm_ocean', 'wind_howl', 'fire_crackle', 'city_traffic', 'suspense_drone', 'calm_breeze').
 
 Return ONLY valid JSON matching this exact schema:
 {{
   "title": "Catchy project title",
-  "style_bible": "Detailed art style, lighting, color palette ({style})",
+  "style_bible": "Detailed art style, exact historical/modern era, lighting, color palette ({style})",
   "aspect_ratio": "{aspect_ratio}",
   "characters": {{
-    "CharacterName": "Exact age, face, hair, and outfit description"
+    "CharacterName": "Exact age, face, hair, and fixed outfit description"
   }},
   "scenes": [
     {{
       "scene_number": 1,
+      "shot_type": "dialogue_closeup | action_wide",
       "speaker": "CharacterName or Narrator",
       "gender": "male",
-      "emotion": "excited",
-      "dialogue": "Spoken line for this scene.",
-      "background_prompt": "Environment-only prompt with no people, matching style_bible",
-      "character_action_prompt": "Full character appearance + physical action pose, matching style_bible",
-      "video_motion_prompt": "Full video generation prompt describing continuous movement, character action, and camera motion",
-      "action_type": "walk_right | walk_left | jump | gesture_talk | run | camera_pan"
+      "emotion": "dramatic",
+      "sfx_mood": "storm_ocean",
+      "dialogue": "Short spoken line without brackets.",
+      "background_prompt": "Environment-only prompt matching style_bible and exact era, no people",
+      "character_action_prompt": "Medium close-up portrait of CharacterName with exact face, age, and outfit from characters dict, matching style_bible",
+      "video_motion_prompt": "Character-first prompt with exact age, outfit, facial expression, physical movement, and setting",
+      "action_type": "gesture_talk | walk_right | walk_left | run | jump | camera_pan"
     }}
   ]
 }}
@@ -66,7 +68,7 @@ Return ONLY valid JSON matching this exact schema:
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         system_instruction=system_instruction,
-                        temperature=0.7,
+                        temperature=0.65,
                         response_mime_type="application/json",
                     ),
                 )
