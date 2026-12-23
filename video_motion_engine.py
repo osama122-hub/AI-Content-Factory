@@ -93,12 +93,15 @@ def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, heig
 
     encoded = urllib.parse.quote(full_query[:450])
     req_h = int(height * 1.08)
+    domains = ("https://pollinations.ai", "https://pollinations.ai")
     models = ("flux", "turbo")
 
-    for attempt in range(4):
+    for attempt in range(5):
+        domain = domains[attempt % len(domains)]
         model_name = models[attempt % len(models)]
         cur_seed = seed + (attempt * 31)
-        url = "https://pollinations.ai" + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
+        url = domain + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
+
         try:
             resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=75)
             if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
