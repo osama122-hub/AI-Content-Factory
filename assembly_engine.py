@@ -32,8 +32,8 @@ def _create_scene_srt(scene: dict, srt_path: str, is_vertical: bool = False) -> 
 
     wrap_width = 28 if is_vertical else 42
     caption = _clean_cinema_caption(dialogue, max_chars_per_line=wrap_width)
-    start_ts = _format_srt_timestamp(0.08)
-    end_ts = _format_srt_timestamp(max(0.4, duration - 0.08))
+    start_ts = _format_srt_timestamp(0.12)
+    end_ts = _format_srt_timestamp(max(0.45, duration - 0.12))
 
     with open(srt_path, "w", encoding="utf-8") as f:
         f.write(f"1\n{start_ts} --> {end_ts}\n{caption}\n\n")
@@ -59,8 +59,8 @@ def _build_sfx_and_beat_filter(sfx_mood: str, beat_sfx: str, duration: float) ->
         base_sfx = f"anoisesrc=color=pink:amplitude=0.14:r=44100:d={duration},bandpass=f=520:w=280,tremolo=f=0.35:d=0.55[base_sfx]"
     elif mood == "fire_crackle":
         base_sfx = f"anoisesrc=color=white:amplitude=0.06:r=44100:d={duration},highpass=f=1400,tremolo=f=7.5:d=0.85[base_sfx]"
-    elif mood == "city_traffic":
-        base_sfx = f"anoisesrc=color=brown:amplitude=0.15:r=44100:d={duration},lowpass=f=260[base_sfx]"
+    elif mood == "footsteps_stairs":
+        base_sfx = f"anoisesrc=color=brown:amplitude=0.16:r=44100:d={duration},bandpass=f=220:w=140,tremolo=f=2.1:d=0.85[base_sfx]"
     elif mood == "suspense_drone":
         base_sfx = f"sine=frequency=55:sample_rate=44100:duration={duration},volume=0.09,lowpass=f=180[base_sfx]"
     else:
@@ -70,10 +70,10 @@ def _build_sfx_and_beat_filter(sfx_mood: str, beat_sfx: str, duration: float) ->
         one_shot = f"anoisesrc=color=brown:amplitude=0.45:r=44100:d={duration},lowpass=f=240,afade=t=out:st=0.15:d=1.6[beat]"
     elif beat == "ship_horn":
         one_shot = f"sine=frequency=110:sample_rate=44100:duration={duration},volume=0.22,lowpass=f=320,afade=t=in:st=0.2:d=0.3,afade=t=out:st=1.2:d=1.2[beat]"
+    elif beat == "door_creak":
+        one_shot = f"sine=frequency=290:sample_rate=44100:duration={duration},volume=0.14,bandpass=f=340:w=120,afade=t=out:st=0.1:d=0.8[beat]"
     elif beat == "flare_whoosh":
         one_shot = f"anoisesrc=color=white:amplitude=0.25:r=44100:d={duration},bandpass=f=900:w=500,afade=t=out:st=0.05:d=0.9[beat]"
-    elif beat == "heartbeat_thump":
-        one_shot = f"sine=frequency=65:sample_rate=44100:duration={duration},volume=0.28,tremolo=f=1.6:d=0.95[beat]"
     else:
         return base_sfx.replace("[base_sfx]", "[sfx]")
 
@@ -94,12 +94,13 @@ def assemble_final_movie(
     color_grade = script_data.get("color_grade", "teal_amber_cinema")
     grade_filter = _get_color_grade_filter(color_grade)
     processed_clips = list()
+    clip_durations = list()
 
     for idx, scene in enumerate(scenes):
         scene_num = scene["scene_number"]
         raw_clip = scene["video_clip_path"]
         duration = float(scene.get("duration", 3.0))
-        post_pause = float(scene.get("post_pause", 0.35))
+        post_pause = float(scene.get("post_pause", 0.45))
         sfx_mood = scene.get("sfx_mood", "calm_breeze")
         beat_sfx = scene.get("beat_sfx", "none")
         is_last_scene = idx == (len(scenes) - 1)
@@ -122,19 +123,19 @@ def assemble_final_movie(
                 )
                 vf_filters.append(f"subtitles='{escaped_srt}':force_style='{style_str}'")
 
-        # Dramatic pacing pause after each line + 1.2s hold and smooth fade-out at the end
-        extra_hold = (post_pause + 1.0) if is_last_scene else post_pause
+        # Add extra buffer so cross-dissolves and ending fade never clip spoken dialogue
+        extra_hold = (post_pause + 1.2) if is_last_scene else (post_pause + 0.45)
         total_out_dur = duration + extra_hold
         vf_filters.append(f"tpad=stop_mode=clone:stop_duration={extra_hold}")
         if is_last_scene:
-            fade_start = max(0.5, total_out_dur - 0.85)
-            vf_filters.append(f"fade=t=out:st={fade_start}:d=0.85")
+            fade_start = max(0.5, total_out_dur - 0.9)
+            vf_filters.append(f"fade=t=out:st={fade_start}:d=0.9")
 
         vf_chain = ",".join(vf_filters)
 
         if add_ambience:
             sfx_gen = _build_sfx_and_beat_filter(sfx_mood, beat_sfx, total_out_dur)
-            af_tail = f",afade=t=out:st={max(0.5, total_out_dur - 0.85)}:d=0.85" if is_last_scene else ""
+            af_tail = f",afade=t=out:st={max(0.5, total_out_dur - 0.9)}:d=0.9" if is_last_scene else ""
             filter_complex = (
                 f"{sfx_gen};"
                 f"[0:a]aresample=44100,apad=pad_dur={extra_hold},asplit=2[voice][sc];"
@@ -142,12 +143,10 @@ def assemble_final_movie(
                 f"[voice][ducked_sfx]amix=inputs=2:duration=first:dropout_transition=0{af_tail}[aout]"
             )
             cmd = [
-                "ffmpeg", "-y",
-                "-i", raw_clip,
+                "ffmpeg", "-y", "-i", raw_clip,
                 "-filter_complex", filter_complex,
                 "-vf", vf_chain,
-                "-map", "0:v",
-                "-map", "[aout]",
+                "-map", "0:v", "-map", "[aout]",
                 "-t", str(total_out_dur),
                 "-c:v", "libx264", "-preset", "fast",
                 "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
@@ -155,8 +154,7 @@ def assemble_final_movie(
             ]
         else:
             cmd = [
-                "ffmpeg", "-y",
-                "-i", raw_clip,
+                "ffmpeg", "-y", "-i", raw_clip,
                 "-vf", vf_chain,
                 "-t", str(total_out_dur),
                 "-c:v", "libx264", "-preset", "fast",
@@ -166,22 +164,47 @@ def assemble_final_movie(
 
         subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
         processed_clips.append(norm_clip)
-
-    concat_list_path = os.path.join(output_dir, "concat_list.txt")
-    with open(concat_list_path, "w", encoding="utf-8") as f:
-        for clip in processed_clips:
-            abs_clip = os.path.abspath(clip).replace("\\", "/")
-            f.write(f"file '{abs_clip}'\n")
+        clip_durations.append(total_out_dur)
 
     final_video_path = os.path.join(output_dir, "final_production.mp4")
-    concat_cmd = [
+
+    if len(processed_clips) == 1:
+        os.replace(processed_clips[0], final_video_path)
+        return final_video_path
+
+    # Chain smooth 0.4s cinema cross-dissolves (xfade) and L-cut audio bridges (acrossfade)
+    fade_dur = 0.4
+    inputs = list()
+    for clip in processed_clips:
+        inputs.extend(["-i", clip])
+
+    filter_parts = list()
+    cur_v = "[0:v]"
+    cur_a = "[0:a]"
+    cumulative_offset = clip_durations[0] - fade_dur
+
+    for i in range(1, len(processed_clips)):
+        next_v = f"[{i}:v]"
+        next_a = f"[{i}:a]"
+        out_v = f"[v{i}]" if i < len(processed_clips) - 1 else "[vout]"
+        out_a = f"[a{i}]" if i < len(processed_clips) - 1 else "[aout]"
+
+        filter_parts.append(f"{cur_v}{next_v}xfade=transition=fade:duration={fade_dur}:offset={cumulative_offset:.3f}{out_v}")
+        filter_parts.append(f"{cur_a}{next_a}acrossfade=d={fade_dur}:c1=tri:c2=tri{out_a}")
+
+        cur_v = out_v
+        cur_a = out_a
+        cumulative_offset += clip_durations[i] - fade_dur
+
+    xfade_cmd = [
         "ffmpeg", "-y",
-        "-f", "concat",
-        "-safe", "0",
-        "-i", concat_list_path,
-        "-c", "copy",
+        *inputs,
+        "-filter_complex", ";".join(filter_parts),
+        "-map", "[vout]", "-map", "[aout]",
+        "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
         final_video_path,
     ]
-    subprocess.run(concat_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    subprocess.run(xfade_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
     return final_video_path
