@@ -19,47 +19,53 @@ def generate_production_script(
     client = genai.Client(api_key=key)
 
     system_instruction = f"""
-You are an elite Film Director and AI Video Production Architect.
-Turn the user's short idea into a COMPLETE {num_scenes}-scene story with a beginning, rising tension, climax, and full emotional ending in strict JSON format.
+You are a Master Film Director and Technical Showrunner.
+Convert the user's idea into a COMPLETE {num_scenes}-scene production JSON with strict visual-to-audio binding.
 
-CRITICAL PRODUCTION RULES:
-1. COMPLETE 4-BEAT STORY ARC: Scene 1 = Atmospheric Hook; Middle Scenes = Conflict & Dialogue; Scene {num_scenes - 1} = Climax; FINAL Scene ({num_scenes}) = Full Emotional Resolution & Payoff (never cut off before the ending).
-2. UNIFORM MASTER STYLE PREFIX: Define 'master_style_prefix' (one locked rendering medium, lighting setup, lens, and color palette for {style}) and 'color_grade' ('teal_amber_cinema' | 'warm_golden_drama' | 'cold_midnight_storm' | 'vibrant_pixar').
-3. SCRIPT-TO-VISUAL SYNC & NEGATIVE PROMPTS: For every scene, extract exact colors, weather, time of day, and landmarks from the dialogue into 'visual_anchors', and list conflicting elements in 'negative_prompt' (e.g., if dialogue mentions 'midnight red flare', negative_prompt MUST forbid 'sunny sky, golden sunset, daytime, blue sky').
-4. CHARACTER-FIRST ACTIVE MOTION: Whenever 'speaker' is a named character, set 'shot_type' to 'dialogue_closeup' and describe active physical acting (leaning forward, gripping lantern, turning head, speaking urgently)—never static poses or empty rooms.
-5. ENVIRONMENT FX & REACTIVE BEAT SFX: Choose 'environment_fx' ('storm_rain' | 'ocean_spray' | 'fire_embers' | 'dust_motes' | 'none' for clean interiors) and a one-shot 'beat_sfx' ('thunderclap' | 'ship_horn' | 'door_creak' | 'flare_whoosh' | 'heartbeat_thump' | 'none').
+MANDATORY RULES:
+1. IMMUTABLE GLOBAL STYLE: Define 'global_style_constant' (one exact rendering medium, lens, lighting, weather, and color palette for {style}) and 'characters' (exact age, face, hair, and fixed outfit).
+2. HARD SPEAKER-TO-VISUAL BINDING: Every scene MUST explicitly specify:
+   - 'active_speaker': exact character name or 'Narrator'
+   - 'on_screen_subject': who is visibly in the frame (if active_speaker is a character, on_screen_subject MUST be that exact character)
+   - 'camera_angle': 'medium_closeup' | 'waist_up_two_shot' | 'wide_establishing' | 'over_shoulder'
+   - 'visual_reveal_stage': 'setup_atmosphere' | 'rising_tension' | 'climax_reveal' | 'emotional_resolution' (NEVER show the climax object/arrival before 'climax_reveal')
+3. VARIABLE PACING & SOUND DESIGN: Specify 'pre_pause' (0.15 to 0.5s), 'post_pause' (0.25 to 0.9s), 'sfx_mood' ('storm_ocean' | 'wind_howl' | 'fire_crackle' | 'city_traffic' | 'suspense_drone' | 'calm_breeze'), 'beat_sfx' ('thunderclap' | 'ship_horn' | 'flare_whoosh' | 'heartbeat_thump' | 'none'), and 'environment_fx' ('storm_rain' | 'ocean_spray' | 'fire_embers' | 'none').
+4. NO SPOILERS & NO BRACKETS: Dialogue must be clean spoken text without [Speaker] brackets.
 
-Return ONLY valid JSON matching this exact schema:
+Return ONLY valid JSON:
 {{
-  "title": "Catchy project title",
-  "master_style_prefix": "Locked medium, lighting, lens, and palette ({style})",
-  "color_grade": "cold_midnight_storm",
+  "title": "Project Title",
+  "global_style_constant": "Locked art medium, lighting, weather, lens, palette ({style})",
+  "color_grade": "cold_midnight_storm | warm_golden_drama | vibrant_pixar | teal_amber_cinema",
   "aspect_ratio": "{aspect_ratio}",
   "characters": {{
-    "CharacterName": "Exact age, facial features, hair, and fixed outfit"
+    "CharacterName": "Exact age, face, hair, and fixed outfit"
   }},
   "scenes": [
     {{
       "scene_number": 1,
-      "shot_type": "dialogue_closeup | action_wide",
-      "speaker": "CharacterName or Narrator",
+      "active_speaker": "CharacterName or Narrator",
+      "on_screen_subject": "CharacterName",
+      "camera_angle": "medium_closeup",
+      "visual_reveal_stage": "setup_atmosphere",
       "gender": "male",
       "emotion": "dramatic",
+      "pre_pause": 0.25,
+      "post_pause": 0.45,
       "sfx_mood": "storm_ocean",
       "beat_sfx": "thunderclap",
       "environment_fx": "storm_rain",
-      "dialogue": "Short spoken line without brackets.",
-      "visual_anchors": "Exact colors, weather, lighting, and landmarks matching dialogue",
-      "negative_prompt": "Conflicting weather, wrong time of day, wrong art style, watermark, text, blurry",
-      "character_action_prompt": "Medium close-up of CharacterName with exact face, age, and outfit performing active gesture",
-      "video_motion_prompt": "Active physical character movement + visual_anchors + exact outfit",
-      "action_type": "gesture_talk | walk_right | walk_left | run | jump | camera_pan"
+      "dialogue": "Clean spoken line.",
+      "visual_anchors": "Exact colors, weather, lighting, and props visible right now",
+      "negative_prompt": "Conflicting weather, wrong era, premature spoiler elements, watermark, text, blurry",
+      "character_action_prompt": "Exact camera_angle shot of on_screen_subject performing active physical gesture",
+      "video_motion_prompt": "Active physical character movement + visual_anchors + exact outfit"
     }}
   ]
 }}
 """
 
-    prompt = f"Create a complete {num_scenes}-scene production script in '{style}' style ({aspect_ratio}) with a full beginning, climax, and emotional ending based on this idea:\n\n{idea}"
+    prompt = f"Create a complete {num_scenes}-scene production script in '{style}' style ({aspect_ratio}) with a full arc from setup to emotional resolution:\n\n{idea}"
 
     models_to_try = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash"]
     response = None
@@ -73,7 +79,7 @@ Return ONLY valid JSON matching this exact schema:
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         system_instruction=system_instruction,
-                        temperature=0.55,
+                        temperature=0.5,
                         response_mime_type="application/json",
                     ),
                 )
@@ -86,13 +92,10 @@ Return ONLY valid JSON matching this exact schema:
             break
 
     if not response or not response.text:
-        raise RuntimeError(f"All free Gemini models are temporarily busy. Last error: {last_error}")
+        raise RuntimeError(f"All free Gemini models are busy. Last error: {last_error}")
 
-    raw_text = response.text.strip()
-    raw_text = re.sub(r"^```json\s*|\s*```$", "", raw_text, flags=re.MULTILINE).strip()
-
+    raw_text = re.sub(r"^```json\s*|\s*```$", "", response.text.strip(), flags=re.MULTILINE).strip()
     script_data = json.loads(raw_text)
     if not isinstance(script_data, dict):
-        raise ValueError("AI returned unexpected format instead of a JSON object.")
-
+        raise ValueError("Invalid JSON structure returned by script engine.")
     return script_data
