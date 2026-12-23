@@ -291,6 +291,78 @@ def _render_unified_cinema_clip(scene: dict, characters: dict, global_style: str
     proc.stdin.close()
     proc.wait()
 
+def _apply_facial_acting_pass(base_rgb: np.ndarray, speech_env: np.ndarray, fps: int, total_frames: int) -> list:
+    """Animates real lip-sync mouth articulation, eye blinks, and head-nod breathing on close-up portraits."""
+    h, w = base_rgb.shape[:2]
+    bgr_base = cv2.cvtColor(base_rgb, cv2.COLOR_RGB2BGR)
+
+    mouth_box = None
+    left_eye_box = None
+    right_eye_box = None
+
+    try:
+        import mediapipe as mp
+        mp_face = mp.solutions.face_mesh.FaceMesh(static_image_mode=True, max_num_faces=1, refine_landmarks=True)
+        res = mp_face.process(base_rgb)
+        if res.multi_face_landmarks:
+            lm = next(iter(res.multi_face_landmarks)).landmark
+            lip_ids = (61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95, 185, 40, 39, 37, 0, 267, 269, 270, 409)
+            lip_pts = np.array([(int(lm[i].x * w), int(lm[i].y * h)) for i in lip_ids])
+            mx1, my1 = np.min(lip_pts, axis=0) - 6
+            mx2, my2 = np.max(lip_pts, axis=0) + 6
+            mouth_box = (max(0, int(mx1)), max(0, int(my1)), min(w, int(mx2)), min(h, int(my2)))
+
+            l_pts = np.array([(int(lm[i].x * w), int(lm[i].y * h)) for i in (33, 160, 158, 133, 153, 144)])
+            left_eye_box = (max(0, int(np.min(l_pts[:, 0]) - 4)), max(0, int(np.min(l_pts[:, 1]) - 4)), min(w, int(np.max(l_pts[:, 0]) + 4)), min(h, int(np.max(l_pts[:, 1]) + 4)))
+
+            r_pts = np.array([(int(lm[i].x * w), int(lm[i].y * h)) for i in (362, 385, 387, 263, 373, 380)])
+            right_eye_box = (max(0, int(np.min(r_pts[:, 0]) - 4)), max(0, int(np.min(r_pts[:, 1]) - 4)), min(w, int(np.max(r_pts[:, 0]) + 4)), min(h, int(np.max(r_pts[:, 1]) + 4)))
+    except Exception:
+        pass
+
+    frames_out = list()
+    for f in range(total_frames):
+        sec = f / fps
+        amp = float(speech_env[f])
+        frame = bgr_base.copy()
+
+        # 1. Real lip-sync jaw articulation synced to speech waveform
+        if mouth_box is not None and amp > 0.06:
+            x1, y1, x2, y2 = mouth_box
+            mh, mw = y2 - y1, x2 - x1
+            if mh > 6 and mw > 8:
+                mid_y = y1 + mh // 2
+                open_px = int(amp * max(3, mh * 0.44))
+                lower_lip = frame[mid_y:y2, x1:x2].copy()
+                shifted = cv2.resize(lower_lip, (mw, max(2, (y2 - mid_y) - open_px // 2)))
+                cv2.ellipse(frame, ((x1 + x2) // 2, mid_y + open_px // 3), (int(mw * 0.34), max(2, open_px // 2)), 0, 0, 360, (20, 14, 18), -1)
+                end_y = min(h, mid_y + open_px + shifted.shape[0])
+                frame[mid_y + open_px : end_y, x1:x2] = shifted[: end_y - (mid_y + open_px)]
+
+        # 2. Natural periodic eye blinks every ~3.0 seconds
+        blink_phase = sec % 3.0
+        if 2.78 <= blink_phase <= 2.94:
+            for ebox in (left_eye_box, right_eye_box):
+                if ebox is not None:
+                    ex1, ey1, ex2, ey2 = ebox
+                    lid_sample = frame[max(0, ey1 - 5):ey1 + 1, ex1:ex2]
+                    if lid_sample.size > 0:
+                        lid_color = tuple(int(c) for c in np.median(lid_sample, axis=(0, 1)))
+                        cv2.ellipse(frame, ((ex1 + ex2) // 2, (ey1 + ey2) // 2), ((ex2 - ex1) // 2, max(2, (ey2 - ey1) // 2)), 0, 0, 360, lid_color, -1)
+
+        # 3. Expressive head tilt, breathing zoom, and speech-driven nod
+        angle = math.sin(sec * 1.9) * (0.9 + amp * 1.6)
+        tx = math.sin(sec * 1.3) * 5.0
+        ty = math.cos(sec * 2.5) * 3.5 - (amp * 4.5)
+        zoom = 1.03 + (amp * 0.014)
+        M = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), angle, zoom)
+        M[0, 2] += tx
+        M[1, 2] += ty
+        acted_bgr = cv2.warpAffine(frame, M, (w, h), borderMode=cv2.BORDER_REFLECT_101)
+        frames_out.append(cv2.cvtColor(acted_bgr, cv2.COLOR_BGR2RGB))
+
+    return frames_out
+
 def generate_scene_videos(script_data: dict, output_dir: str, colab_gpu_url: str = "", api_key: str = "", image_api_key: str = "", progress_callback=None) -> dict:
     os.makedirs(output_dir, exist_ok=True)
     width, height = get_resolution(script_data.get("aspect_ratio", "16:9"))
