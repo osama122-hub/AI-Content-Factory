@@ -33,7 +33,7 @@ def _create_scene_srt(scene: dict, srt_path: str, is_vertical: bool = False) -> 
     wrap_width = 28 if is_vertical else 42
     caption = _clean_cinema_caption(dialogue, max_chars_per_line=wrap_width)
     start_ts = _format_srt_timestamp(0.12)
-    end_ts = _format_srt_timestamp(max(0.45, duration - 0.12))
+    end_ts = _format_srt_timestamp(max(0.4, duration - 0.25))
 
     with open(srt_path, "w", encoding="utf-8") as f:
         f.write(f"1\n{start_ts} --> {end_ts}\n{caption}\n\n")
@@ -208,3 +208,18 @@ def assemble_final_movie(
     subprocess.run(xfade_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
     return final_video_path
+
+total_vid_dur = sum(clip_durations) - fade_dur * (len(processed_clips) - 1)
+hold_dur = 1.0
+fade_dur_out = 0.8
+fade_start = max(0.5, (total_vid_dur + hold_dur) - fade_dur_out)
+outro_cmd = [
+    "ffmpeg", "-y", "-i", pre_outro_path,
+    "-vf", f"tpad=stop_mode=clone:stop_duration={hold_dur},fade=t=out:st={fade_start:.3f}:d={fade_dur_out}",
+    "-af", f"apad=pad_dur={hold_dur},afade=t=out:st={fade_start:.3f}:d={fade_dur_out}",
+    "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
+    "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
+    final_video_path,
+]
+subprocess.run(outro_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
