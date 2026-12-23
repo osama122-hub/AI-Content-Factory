@@ -44,8 +44,8 @@ def compile_scene_prompt(script_data: dict, scene: dict, boost_cue: bool = False
 
     cue_prefix = ""
     if color_cue == "crimson_red_sky":
-        weight = "((bright glowing crimson red distress flare streaking across the dark night sky, vivid red light illuminating clouds))" if boost_cue else "bright glowing crimson red flare streaking across the dark sky"
-        cue_prefix = f"{weight}, "
+    cue_prefix = "vivid glowing crimson red distress flare streaking across pitch-black midnight fog, "
+
 
     if shot_cat == "EVENT_ENVIRONMENT":
         compiled = (
@@ -160,7 +160,7 @@ def fetch_critic_approved_frame(script_data: dict, scene: dict, width: int, heig
                 candidate_img = _generate_via_gemini_native(full_query, width, height, api_key)
 
         if candidate_img is None:
-            encoded = urllib.parse.quote(full_query[:450])
+            encoded = urllib.parse.quote(full_query[:260])
             model_name = models[attempt % len(models)]
             if clean_img_key and not clean_img_key.startswith("hf_"):
                 headers["Authorization"] = f"Bearer {clean_img_key}"
