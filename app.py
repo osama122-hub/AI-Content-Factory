@@ -16,37 +16,47 @@ st.caption("Type a short idea — the factory writes the script, generates neura
 with st.sidebar:
     st.header("⚙️ Studio Settings")
     default_key = ""
+    default_img_key = ""
     try:
         default_key = st.secrets.get("GEMINI_API_KEY", "")
+        default_img_key = st.secrets.get("IMAGE_API_KEY", "")
     except Exception:
         default_key = os.environ.get("GEMINI_API_KEY", "")
+        default_img_key = os.environ.get("IMAGE_API_KEY", "")
 
     api_key = st.text_input("Google AI Studio API Key (Free)", value=default_key, type="password")
-    style = st.selectbox("Visual & Genre Style", [
-        "Vibrant 3D Pixar-style animation",
-        "Hollywood blockbuster live-action cinematic",
-        "Bollywood dramatic colorful cinema",
-        "High-energy Foodpanda-style action comedy commercial",
-        "Modern 2D Anime action style",
-        "Sleek corporate & tech brand explainer",
-        image_api_key = st.text_input(
+    image_api_key = st.text_input(
         "Free Image API Key (Pollinations or Hugging Face)",
-        value="",
+        value=default_img_key,
         type="password",
         help="Optional free key from enter.pollinations.ai or huggingface.co/settings/tokens to prevent rate limits.",
     )
 
-    aspect_ratio = st.selectbox("Format / Aspect Ratio", ["16:9", "9:16", "1:1"])
+    style = st.selectbox(
+        "Visual & Genre Style",
+        (
+            "Vibrant 3D Pixar-style animation",
+            "Hollywood blockbuster live-action cinematic",
+            "Bollywood dramatic colorful cinema",
+            "High-energy Foodpanda-style action comedy commercial",
+            "Modern 2D Anime action style",
+            "Sleek corporate & tech brand explainer",
+        ),
+    )
+    aspect_ratio = st.selectbox("Format / Aspect Ratio", ("16:9", "9:16", "1:1"))
     num_scenes = st.slider("Number of Scenes", min_value=3, max_value=8, value=4)
-    voice_accent = st.selectbox("Voice Accent Profile", ["Global (Multilingual)", "South Asian / Desi English", "British Cinematic"])
+    voice_accent = st.selectbox("Voice Accent Profile", ("Global (Multilingual)", "South Asian / Desi English", "British Cinematic"))
 
     st.divider()
-    st.subheader("🚀 Video Engine Mode")
-    colab_url = st.text_input("Optional: Colab GPU Worker URL", placeholder="https://trycloudflare.com")
+    st.subheader("🚀 Post-Production")
     burn_subtitles = st.checkbox("Burn Cinema Subtitles", value=True)
     add_ambience = st.checkbox("Add Warm Ambient Soundbed", value=True)
 
-idea = st.text_area("💡 What do you want to create today?", placeholder="Example: A delivery rider in Islamabad races through flying traffic to deliver a hot pizza before the countdown hits zero.", height=110)
+idea = st.text_area(
+    "💡 What do you want to create today?",
+    placeholder="Example: A delivery rider in Islamabad races through traffic to deliver a hot pizza before the countdown hits zero.",
+    height=110,
+)
 
 if st.button("🎬 Generate Full Video", type="primary"):
     if not api_key.strip():
@@ -73,22 +83,43 @@ if st.button("🎬 Generate Full Video", type="primary"):
     try:
         status_box.write("🧠 **Stage 1/4:** AI Director writing script, character bible, and motion prompts...")
         progress_bar.progress(10, text="Stage 1/4: Writing production script...")
-        script_data = generate_production_script(idea=idea.strip(), style=style, aspect_ratio=aspect_ratio, num_scenes=num_scenes, api_key=api_key.strip())
+        script_data = generate_production_script(
+            idea=idea.strip(),
+            style=style,
+            aspect_ratio=aspect_ratio,
+            num_scenes=num_scenes,
+            api_key=api_key.strip(),
+        )
         status_box.write(f"✅ Script locked: **{script_data.get('title', 'Untitled Production')}**")
 
         status_box.write("🎙️ **Stage 2/4:** Synthesizing emotional character voices & locking scene durations...")
         progress_bar.progress(30, text="Stage 2/4: Generating neural voices...")
-        script_data = generate_scene_voices(script_data=script_data, output_dir=work_dir, voice_accent=voice_accent)
-        total_dur = sum(s.get("duration", 0) for s in script_data.get("scenes", []))
+        script_data = generate_scene_voices(
+            script_data=script_data,
+            output_dir=work_dir,
+            voice_accent=voice_accent,
+        )
+        total_dur = sum(s.get("duration", 0) for s in script_data.get("scenes", ()))
         status_box.write(f"✅ Voice tracks rendered ({total_dur:.1f}s total runtime)")
 
-        status_box.write("🎥 **Stage 3/4:** Rendering real moving video clips (zero static slideshows)...")
-        script_data = generate_scene_videos(script_data=script_data, output_dir=work_dir, colab_gpu_url=colab_url, api_key=api_key.strip(), progress_callback=update_video_progress)
+        status_box.write("🎥 **Stage 3/4:** Rendering 3D depth-parallax moving video clips...")
+        script_data = generate_scene_videos(
+            script_data=script_data,
+            output_dir=work_dir,
+            api_key=api_key.strip(),
+            image_api_key=image_api_key.strip(),
+            progress_callback=update_video_progress,
+        )
         status_box.write("✅ All moving scene clips rendered.")
 
         status_box.write("✂️ **Stage 4/4:** Burning cinema subtitles, mixing audio, and exporting final MP4...")
         progress_bar.progress(85, text="Stage 4/4: Assembling final production...")
-        final_mp4 = assemble_final_movie(script_data=script_data, output_dir=work_dir, burn_subtitles=burn_subtitles, add_ambience=add_ambience)
+        final_mp4 = assemble_final_movie(
+            script_data=script_data,
+            output_dir=work_dir,
+            burn_subtitles=burn_subtitles,
+            add_ambience=add_ambience,
+        )
 
         progress_bar.progress(100, text="🎉 Production Complete!")
         status_box.update(label="✅ Production Complete!", state="complete", expanded=False)
@@ -105,23 +136,38 @@ if "final_mp4" in st.session_state and os.path.exists(st.session_state["final_mp
     st.divider()
     st.subheader(f"🍿 {script_data.get('title', 'Finished Production')}")
 
-    vid_col, info_col = st.columns([3, 2])
+    vid_col, info_col = st.columns((3, 2))
     with vid_col:
         st.video(final_mp4)
         with open(final_mp4, "rb") as f:
-            st.download_button("⬇️ Download Final MP4 Video", data=f, file_name=f"{script_data.get('title', 'ai_movie').replace(' ', '_').lower()}.mp4", mime="video/mp4", type="primary", use_container_width=True)
+            st.download_button(
+                "⬇️ Download Final MP4 Video",
+                data=f,
+                file_name=f"{script_data.get('title', 'ai_movie').replace(' ', '_').lower()}.mp4",
+                mime="video/mp4",
+                type="primary",
+                use_container_width=True,
+            )
 
     with info_col:
-        st.markdown(f"**Style Bible:** {script_data.get('style_bible', '')}")
+        st.markdown(f"**Style:** {script_data.get('global_style_constant') or script_data.get('style_bible', '')}")
         st.markdown("**Cast / Characters:**")
         for char_name, char_desc in script_data.get("characters", {}).items():
             st.markdown(f"- **{char_name}:** {char_desc}")
-        st.download_button("📄 Download Production Script (JSON)", data=json.dumps(script_data, indent=2), file_name="production_script.json", mime="application/json", use_container_width=True)
+        st.download_button(
+            "📄 Download Production Script (JSON)",
+            data=json.dumps(script_data, indent=2),
+            file_name="production_script.json",
+            mime="application/json",
+            use_container_width=True,
+        )
 
     st.subheader("🎞️ Scene-by-Scene Breakdown")
-    for scene in script_data.get("scenes", []):
-        with st.expander(f"Scene {scene['scene_number']} — {scene.get('speaker', 'Narrator')} ({scene.get('duration', 0):.1f}s) | {scene.get('render_mode', '')}"):
+    for scene in script_data.get("scenes", ()):
+        with st.expander(
+            f"Scene {scene['scene_number']} — {scene.get('active_speaker', 'Narrator')} ({scene.get('duration', 0):.1f}s) | {scene.get('render_mode', '')}"
+        ):
             st.write(f"**Dialogue:** \"{scene.get('dialogue', '')}\"")
-            st.write(f"**Action / Motion:** `{scene.get('action_type', '')}` — {scene.get('video_motion_prompt', '')}")
+            st.write(f"**Setting / Motion:** `{scene.get('setting_type', '')}` — {scene.get('video_motion_prompt', '')}")
             if os.path.exists(scene.get("video_clip_path", "")):
                 st.video(scene["video_clip_path"])
