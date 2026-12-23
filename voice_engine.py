@@ -85,6 +85,25 @@ def generate_scene_voices(script_data: dict, output_dir: str, voice_accent: str 
         emotion = scene.get("emotion", "default").lower()
         dialogue = scene.get("dialogue", "").strip()
 
+            char_genders = {k.lower(): v.lower() for k, v in (script_data.get("character_genders") or {}).items()}
+    female_names = {"clara", "sarah", "sara", "anna", "emma", "maya", "elena", "ayesha", "fatima", "zara", "maria", "sophia", "lily"}
+
+    for scene in script_data.get("scenes", ()):
+        scene_num = scene["scene_number"]
+        speaker = (scene.get("active_speaker") or scene.get("speaker") or "Narrator").strip()
+        sp_low = speaker.lower()
+
+        # 1. Resolve gender strictly from character_genders dict first, then scene tag, then name heuristic
+        if sp_low in char_genders and char_genders[sp_low] in ("male", "female"):
+            gender = char_genders[sp_low]
+        elif sp_low in female_names:
+            gender = "female"
+        else:
+            gender = str(scene.get("gender", "male")).lower()
+            if gender not in ("male", "female"):
+                gender = "male"
+
+
         if speaker not in speaker_voice_cache:
             if voice_accent == "South Asian / Desi English":
                 speaker_voice_cache[speaker] = "en-IN-PrabhatNeural" if gender == "male" else "en-IN-NeerjaNeural"
