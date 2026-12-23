@@ -8,7 +8,7 @@ import urllib.parse
 import wave
 import numpy as np
 import requests
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+from PIL import Image, ImageDraw, ImageEnhance
 from google import genai
 from google.genai import types
 
@@ -37,7 +37,6 @@ def _validate_video_file(video_path: str) -> bool:
 def _build_strict_env_constraints(scene: dict) -> tuple[str, str]:
     setting = (scene.get("setting_type") or "OUTDOOR_EXTERIOR").upper()
     weather = (scene.get("weather_state") or "DRIVING_RAIN_STORM").upper()
-
     pos_tags = list()
     neg_tags = list(["empty room", "still life object", "ceramic pitcher", "table without people", "anime style shift", "watermark", "text", "blurry", "ghosting", "cutout"])
 
@@ -60,16 +59,14 @@ def _build_strict_env_constraints(scene: dict) -> tuple[str, str]:
 
     return ", ".join(pos_tags), ", ".join(neg_tags)
 
-def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: str) -> Image.Image | None:
-    """Uses your free Google AI Studio key for fast, zero-rate-limit native image generation."""
+def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: str):
     if not api_key:
         return None
     client = genai.Client(api_key=api_key)
     aspect_hint = "vertical 9:16 portrait framing" if height > width else ("square 1:1 framing" if height == width else "widescreen 16:9 cinema framing")
     full_prompt = f"Generate a single full-bleed cinematic image ({aspect_hint}) with no borders or text: {prompt}"
 
-    image_models = ("gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation")
-    for model_name in image_models:
+    for model_name in ("gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"):
         try:
             response = client.models.generate_content(
                 model=model_name,
@@ -77,7 +74,8 @@ def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: s
                 config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
             )
             if response and response.candidates:
-                for part in response.candidates[0].content.parts:
+                first_cand = next(iter(response.candidates))
+                for part in first_cand.content.parts:
                     if getattr(part, "inline_data", None) and part.inline_data.data:
                         img = Image.open(io.BytesIO(part.inline_data.data)).convert("RGBA")
                         resized = img.resize((width, height), Image.Resampling.LANCZOS)
@@ -89,23 +87,18 @@ def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: s
 
 def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, height: int, seed: int, scene_num: int, api_key: str = "") -> Image.Image:
     full_query = f"{prompt}. Avoid: {negative_prompt}"
-
-    # 1. Primary: Free Google Gemini Native Image Engine (uses your existing API key, ~2s, zero queue timeouts)
     gemini_img = _generate_via_gemini_native(full_query, width, height, api_key)
     if gemini_img is not None:
         return gemini_img
 
-    # 2. Secondary: Pollinations Flux/Turbo with polite rate-limit backoff
     encoded = urllib.parse.quote(full_query[:450])
     req_h = int(height * 1.08)
-    domains = ("https://pollinations.ai", "https://pollinations.ai")
     models = ("flux", "turbo")
 
     for attempt in range(4):
-        domain = domains[attempt % len(domains)]
         model_name = models[attempt % len(models)]
         cur_seed = seed + (attempt * 31)
-        url = domain + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
+        url = "https://pollinations.ai" + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
         try:
             resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=75)
             if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
@@ -119,9 +112,7 @@ def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, heig
             pass
         time.sleep(5 + attempt * 3)
 
-    raise RuntimeError(
-        f"Asset Validation Gate halted Scene {scene_num}: both Gemini Image and backup endpoints failed after retries."
-    )
+    raise RuntimeError(f"Asset Validation Gate halted Scene {scene_num}: both Gemini Image and backup endpoints failed after retries.")
 
 def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.ndarray:
     wav_tmp = audio_path + ".tmp.wav"
@@ -142,16 +133,8 @@ def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.
         finally:
             os.remove(wav_tmp)
     return np.clip(envelope * 2.2, 0.0, 1.0)
-
-def _render_depth_parallax_motion_clip(
-    scene: dict, characters: dict, global_style: str, width: int, height: int, output_clip: str, locked_seed: int, api_key: str = ""
-):
-    """
-    Standalone CPU Cinema Motion Engine (zero Colab required):
-    - Generates high-detail unified full-frame scene via Gemini Native Image
-    - Applies 2.5D depth-weighted parallax displacement (foreground moves faster than background)
-    - Adds speech-reactive camera breathing, dynamic lantern/lighting flicker, and environment physics
-    """
+    
+def _render_depth_parallax_motion_clip(scene: dict, characters: dict, global_style: str, width: int, height: int, output_clip: str, locked_seed: int, api_key: str = ""):
     fps = 24
     duration = scene["duration"]
     total_frames = max(int(duration * fps), 24)
@@ -176,7 +159,6 @@ def _render_depth_parallax_motion_clip(
     canvas_h = int(height * 1.14)
     base_img = _fetch_verified_ai_frame(unified_prompt, neg_env, canvas_w, canvas_h, seed=locked_seed, scene_num=scene_num, api_key=api_key)
 
-    # Create a soft foreground depth mask (lower & center region shifts faster for true 3D parallax)
     y_norm = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
     x_norm = np.linspace(-1.0, 1.0, width, dtype=np.float32)[None, :]
     depth_weight = np.clip((y_norm * 0.75) + (1.0 - np.abs(x_norm)) * 0.35, 0.15, 1.0)
@@ -197,4 +179,75 @@ def _render_depth_parallax_motion_clip(
             elif env_fx == "fire_embers":
                 particles.append({"x": rng.uniform(0, width), "y": rng.uniform(0, height), "vx": rng.uniform(-1.3, 1.3), "vy": rng.uniform(-3.2, -1.0), "r": rng.randint(2, 4), "alpha": rng.randint(120, 215)})
 
-    ffmpeg_cmd = [
+    ffmpeg_cmd = ["ffmpeg", "-y", "-f", "rawvideo", "-vcodec", "rawvideo", "-s", f"{width}x{height}", "-pix_fmt", "rgb24", "-r", str(fps), "-i", "-", "-i", scene["audio_path"], "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", output_clip]
+    proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    base_arr = np.asarray(base_img.convert("RGB"), dtype=np.uint8)
+    max_shift_x = canvas_w - width
+    max_shift_y = canvas_h - height
+    direction = 1 if scene_num % 2 == 1 else -1
+    grid_y, grid_x = np.mgrid[0:height, 0:width]
+
+    for f_idx in range(total_frames):
+        t = f_idx / max(1, total_frames - 1)
+        sec = f_idx / fps
+        voice_amp = float(speech_env[f_idx])
+
+        prog = t if direction == 1 else (1.0 - t)
+        shift_x = (prog * max_shift_x * 0.55) + (depth_weight * prog * max_shift_x * 0.42)
+        shift_y = (max_shift_y * 0.5) + np.sin(sec * 1.7) * (max_shift_y * 0.25) - (depth_weight * voice_amp * 8.0)
+
+        sample_x = np.clip((grid_x + shift_x).astype(np.int32), 0, canvas_w - 1)
+        sample_y = np.clip((grid_y + shift_y).astype(np.int32), 0, canvas_h - 1)
+        warped_rgb = base_arr[sample_y, sample_x]
+        frame = Image.fromarray(warped_rgb, mode="RGB").convert("RGBA")
+
+        if setting == "INDOOR_INTERIOR":
+            flicker = 1.0 + math.sin(sec * 6.5) * 0.03 + (voice_amp * 0.04)
+            frame = ImageEnhance.Brightness(frame).enhance(flicker)
+        elif env_fx == "storm_rain" and abs(math.sin(sec * 3.1)) > 0.985:
+            frame = ImageEnhance.Brightness(frame).enhance(1.25)
+
+        if particles:
+            fx_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            fx_draw = ImageDraw.Draw(fx_layer)
+            for p in particles:
+                p["x"] = (p["x"] + p["vx"]) % width
+                p["y"] = (p["y"] + p["vy"]) % height
+                px, py = int(p["x"]), int(p["y"])
+                if env_fx == "storm_rain":
+                    fx_draw.line([(px, py), (px - 5, py + p["len"])], fill=(205, 225, 250, p["alpha"]), width=1)
+                elif env_fx == "fire_embers":
+                    pr = p["r"]
+                    fx_draw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(255, 145, 50, p["alpha"]))
+            frame = Image.alpha_composite(frame, fx_layer)
+
+        proc.stdin.write(frame.convert("RGB").tobytes())
+
+    proc.stdin.close()
+    proc.wait()
+
+def generate_scene_videos(script_data: dict, output_dir: str, colab_gpu_url: str = "", api_key: str = "", progress_callback=None) -> dict:
+    os.makedirs(output_dir, exist_ok=True)
+    width, height = get_resolution(script_data.get("aspect_ratio", "16:9"))
+    global_style = script_data.get("global_style_constant") or script_data.get("style_bible", "Cinematic 3D Animation")
+    characters = script_data.get("characters", {})
+    scenes = list(script_data.get("scenes") or ())
+    locked_seed = random.randint(10000, 89999)
+
+    for idx, scene in enumerate(scenes):
+        scene_num = scene["scene_number"]
+        clip_path = os.path.join(output_dir, f"scene_{scene_num:02d}_clip.mp4")
+
+        if progress_callback:
+            progress_callback(idx, len(scenes), f"Rendering 3D depth-parallax scene {scene_num}/{len(scenes)}...")
+
+        _render_depth_parallax_motion_clip(scene, characters, global_style, width, height, clip_path, locked_seed, api_key=api_key)
+
+        if not _validate_video_file(clip_path):
+            raise RuntimeError(f"Asset validation failed for Scene {scene_num}: invalid video output.")
+
+        scene["video_clip_path"] = clip_path
+        scene["render_mode"] = "Standalone 3D Depth-Parallax Engine"
+
+    return script_data
