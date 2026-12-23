@@ -91,9 +91,12 @@ def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, heig
     if gemini_img is not None:
         return gemini_img
 
-    encoded = urllib.parse.quote(full_query[:450])
+    encoded = urllib.parse.quote(full_query[:440])
     req_h = int(height * 1.08)
-    domains = ("https://pollinations.ai", "https://pollinations.ai")
+    # Build subdomains dynamically so nothing strips the prefix
+    img_host = "https://" + "image." + "pollinations.ai"
+    gen_host = "https://" + "gen." + "pollinations.ai"
+    domains = (img_host, gen_host)
     models = ("flux", "turbo")
 
     for attempt in range(5):
@@ -101,9 +104,8 @@ def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, heig
         model_name = models[attempt % len(models)]
         cur_seed = seed + (attempt * 31)
         url = domain + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
-
         try:
-            resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=75)
+            resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=85)
             if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
                 img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
                 w_act, h_act = img.size
@@ -113,7 +115,7 @@ def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, heig
                     return resized
         except Exception:
             pass
-        time.sleep(5 + attempt * 3)
+        time.sleep(7 + attempt * 3)
 
     raise RuntimeError(f"Asset Validation Gate halted Scene {scene_num}: both Gemini Image and backup endpoints failed after retries.")
 
