@@ -9,7 +9,7 @@ def generate_production_script(
     idea: str,
     style: str = "Cinematic 3D Animation",
     aspect_ratio: str = "16:9",
-    num_scenes: int = 5,
+    num_scenes: int = 4,
     api_key: str = None,
 ) -> dict:
     key = api_key or os.environ.get("GEMINI_API_KEY")
@@ -19,31 +19,36 @@ def generate_production_script(
     client = genai.Client(api_key=key)
 
     system_instruction = f"""
-You are a Master Film Director and Visual Continuity Supervisor.
-Convert the user's idea into a COMPLETE {num_scenes}-scene production JSON with strict gender, weather, and timeline continuity.
+You are a Master Film Director and Technical Showrunner.
+Convert the user's idea into a COMPLETE {num_scenes}-scene production manifest in strict JSON format.
 
-MANDATORY PRODUCTION RULES:
-1. IMMUTABLE GLOBAL STYLE & WEATHER/TIME LOCK:
-   - Define 'global_style_constant' (one locked rendering style, lens, and palette for {style}).
-   - Define 'global_weather_time_lock' (one locked time of day, weather, and sky lighting across the ENTIRE story, including the final scene—e.g., "dark rain-drenched midnight storm, pitch-black sky, cold blue stormlight and warm amber lantern glow"). NEVER switch from midnight storm to sunny daytime in the finale.
-2. STRICT CHARACTER & GENDER LOCK:
-   - Define 'characters' with exact age, facial features, FIXED HAIR LENGTH/CUT, and fixed outfit.
-   - Define 'character_genders' mapping every character name strictly to "male" or "female".
-   - Every scene's 'gender' MUST match 'character_genders[active_speaker]'.
-3. STRICT NARRATOR vs. CHARACTER SHOT ROUTING:
-   - If 'active_speaker' == "Narrator": set 'shot_category' to "EVENT_ENVIRONMENT" and describe the physical event/landmark in the world (no talking-head portrait).
-   - If 'active_speaker' is a named character: set 'shot_category' to "DIALOGUE_ACTING", set 'on_screen_subject' to that exact speaking character, and frame them in a 'chest-up medium close-up' facing slightly toward camera so facial acting and lip-sync are clearly visible.
-4. COMPLETE STORY ARC: Setup -> Rising Tension -> Climax Event -> Emotional Resolution (still inside 'global_weather_time_lock') on Scene {num_scenes}.
+MANDATORY NARRATIVE & CONTINUITY RULES:
+1. STRICT BEAT ORDER & ZERO REDUNDANCY:
+   - Scene 1: Establishing Narration (introduce the main character, setting, and stakes).
+   - Scene 2: Character Dialogue (spoken line by secondary or lead character—DO NOT repeat spoken dialogue inside narration).
+   - Scene 3 (Climax): Narrator Event Shot (describe the dramatic turning point/signal—no talking head).
+   - Scene 4+ (Resolution): Lead Character Emotional Reaction & Payoff (warm relieved expression, never startled/wide-eyed).
+2. PROGRAMMATIC VISUAL BIBLE TOKENS (LLM writes ONLY concise tokens—never rewrite lighting or outfits per scene):
+   - 'style_prefix': Locked art style and lens for {style}.
+   - 'lighting_lock': Immutable time-of-day, weather, and sky lighting across ALL scenes (e.g., "pitch-black midnight storm, pouring rain, dark ocean, cold blue moonlight and warm amber lantern glow").
+   - 'landmark_lock': Singular primary landmark rule (e.g., "single solitary stone lighthouse on rocky cliff, never duplicate lighthouses").
+   - 'characters': Map each character name to exact age, face, fixed hair cut, and fixed outfit.
+   - 'character_genders': Map each character name strictly to "male" or "female".
+3. PER-SCENE ACTION & CRITIC CUES:
+   - 'action_verb': ONLY the physical pose, gesture, and facial expression (e.g., "warm tearful smile, relieved eyes, holding brass lantern").
+   - 'required_color_cue': "crimson_red_sky" (when a red flare/signal is in the sky), "warm_amber_glow", or "none".
+   - 'location_setting': Specific interior or exterior spot ("winding stone stairs", "lantern watchroom", "rain-lashed balcony", "stormy harbor window").
 
 Return ONLY valid JSON:
 {{
   "title": "Project Title",
-  "global_style_constant": "One locked rendering style, lens, and palette ({style})",
-  "global_weather_time_lock": "Exact time of day, weather, and sky lighting locked across ALL scenes",
+  "style_prefix": "Locked rendering medium, lens, and texture ({style})",
+  "lighting_lock": "Immutable time of day, weather, and sky lighting across all scenes",
+  "landmark_lock": "Singular landmark constraint",
   "color_grade": "cold_midnight_storm | warm_golden_drama | vibrant_pixar | teal_amber_cinema",
   "aspect_ratio": "{aspect_ratio}",
   "characters": {{
-    "CharacterName": "Exact age, face, FIXED HAIR LENGTH/CUT, and fixed outfit"
+    "CharacterName": "Exact age, face, fixed hair cut, and fixed outfit"
   }},
   "character_genders": {{
     "CharacterName": "male or female"
@@ -52,26 +57,25 @@ Return ONLY valid JSON:
     {{
       "scene_number": 1,
       "shot_category": "EVENT_ENVIRONMENT | DIALOGUE_ACTING",
-      "active_speaker": "CharacterName or Narrator",
+      "active_speaker": "Narrator or CharacterName",
       "on_screen_subject": "CharacterName or EventSubject",
-      "location_setting": "Specific unique location for this beat",
+      "location_setting": "Specific unique location",
       "setting_type": "INDOOR_INTERIOR | OUTDOOR_EXTERIOR",
-      "weather_state": "THICK_MIDNIGHT_FOG | DRIVING_RAIN_STORM | WARM_LANTERN_INTERIOR",
+      "required_color_cue": "crimson_red_sky | warm_amber_glow | none",
       "gender": "male",
       "emotion": "dramatic",
-      "post_pause": 0.4,
+      "post_pause": 0.45,
       "sfx_mood": "storm_ocean | wind_howl | fire_crackle | footsteps_stairs | suspense_drone",
       "beat_sfx": "thunderclap | ship_horn | door_creak | flare_whoosh | none",
       "environment_fx": "storm_rain | ocean_spray | fire_embers | none",
-      "dialogue": "Clean spoken line without brackets.",
-      "visual_anchors": "Exact colors, weather, lighting, and action matching the dialogue",
-      "video_motion_prompt": "Full-frame unified scene description with exact location, lighting, and action"
+      "dialogue": "Clean spoken line without brackets or redundant narration.",
+      "action_verb": "Concise physical action, focal event, and exact facial emotion"
     }}
   ]
 }}
 """
 
-    prompt = f"Create a complete {num_scenes}-scene production script in '{style}' style ({aspect_ratio}) keeping the exact same time-of-day and weather from Scene 1 through Scene {num_scenes}:\n\n{idea}"
+    prompt = f"Create a complete {num_scenes}-scene production manifest in '{style}' style ({aspect_ratio}) following strict beat ordering (Establishing Narration -> Character Dialogue -> Climax Event -> Emotional Resolution) with zero redundant lines:\n\n{idea}"
 
     models_to_try = ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash")
     response = None
