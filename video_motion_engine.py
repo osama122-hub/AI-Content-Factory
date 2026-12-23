@@ -69,25 +69,37 @@ def _build_strict_env_constraints(scene: dict) -> tuple[str, str]:
     return ", ".join(pos_tags), ", ".join(neg_tags)
 
 def _generate_via_huggingface(prompt: str, width: int, height: int, seed: int, hf_token: str):
-    if not hf_token or not hf_token.startswith("hf_"):
+    clean_token = (hf_token or "").strip().strip("'\"")
+    if not clean_token or not clean_token.startswith("hf_"):
         return None
-    api_url = "https://" + "router.huggingface.co" + "/hf-inference/models/black-forest-labs/FLUX.1-schnell"
-    headers = {"Authorization": f"Bearer {hf_token}", "Content-Type": "application/json"}
+
+    hf_models = (
+        "black-forest-labs/FLUX.1-schnell",
+        "stabilityai/stable-diffusion-xl-base-1.0",
+    )
+    headers = {"Authorization": f"Bearer {clean_token}", "Content-Type": "application/json"}
     payload = {
         "inputs": prompt[:480],
         "parameters": {"width": min(width, 1024), "height": min(height, 1024), "seed": seed},
     }
-    for attempt in range(3):
-        try:
-            resp = requests.post(api_url, headers=headers, json=payload, timeout=70)
-            if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
-                img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
-                resized = img.resize((width, height), Image.Resampling.LANCZOS)
-                if _validate_image_quality(resized):
-                    return resized
-        except Exception:
-            pass
-        time.sleep(2 + attempt * 2)
+
+    for model_name in hf_models:
+        api_url = "https://" + "router.huggingface.co" + "/hf-inference/models/" + model_name
+        for attempt in range(2):
+            try:
+                resp = requests.post(api_url, headers=headers, json=payload, timeout=70)
+                if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
+                    img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
+                    resized = img.resize((width, height), Image.Resampling.LANCZOS)
+                    if _validate_image_quality(resized):
+                        return resized
+                elif resp.status_code in (401, 403):
+                    raise RuntimeError(f"Hugging Face token rejected ({resp.status_code}): enable 'Make calls to Inference Providers' on your HF token.")
+            except RuntimeError:
+                raise
+            except Exception:
+                pass
+            time.sleep(3 + attempt * 2)
     return None
 
 def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: str):
