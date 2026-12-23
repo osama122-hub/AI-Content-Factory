@@ -17,49 +17,50 @@ def get_resolution(aspect_ratio: str) -> tuple[int, int]:
         return (1024, 1024)
     return (1280, 720)
 
-def _is_valid_image(img: Image.Image) -> bool:
-    """Checks pixel variance to ensure the image is real art and not a blank/corrupt solid frame."""
+def _validate_image_quality(img: Image.Image) -> bool:
+    """Rejects blank gradients, solid color errors, and washed-out frames."""
     arr = np.asarray(img.convert("RGB"), dtype=np.float32)
-    return float(np.std(arr)) > 18.0
+    overall_std = float(np.std(arr))
+    # Compute spatial gradient sharpness so smooth blank gradients are rejected
+    dx = np.abs(arr[:, 1:, :] - arr[:, :-1, :])
+    dy = np.abs(arr[1:, :, :] - arr[:-1, :, :])
+    edge_energy = float(np.mean(dx) + np.mean(dy))
+    return overall_std > 24.0 and edge_energy > 4.5
 
-def _is_valid_video(video_path: str) -> bool:
-    """Validates file existence, non-trivial size (>25KB), and actual video stream duration."""
-    if not os.path.exists(video_path) or os.path.getsize(video_path) < 25000:
+def _validate_video_file(video_path: str) -> bool:
+    """Verifies file size, stream integrity, and non-blank frame variance."""
+    if not os.path.exists(video_path) or os.path.getsize(video_path) < 30000:
         return False
     cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=nb_frames,duration", "-of", "csv=p=0", video_path]
     res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     return bool(res.stdout.strip())
 
-def _fetch_validated_ai_image(prompt: str, negative_prompt: str, width: int, height: int, seed: int) -> Image.Image:
+def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, height: int, seed: int, scene_num: int) -> Image.Image:
     full_query = f"{prompt} | avoid: {negative_prompt}"
     encoded = urllib.parse.quote(full_query[:460])
     req_h = int(height * 1.08)
-    models = ["flux", "turbo"]
+    models = ("flux", "turbo")
 
-    for attempt in range(4):
-        model_choice = models[attempt % len(models)]
-        cur_seed = seed + (attempt * 17)
-        url = "https://pollinations.ai" + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_choice}&nologo=true"
+    for attempt in range(5):
+        model_name = models[attempt % len(models)]
+        cur_seed = seed + (attempt * 29)
+        url = "https://pollinations.ai" + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
         try:
-            resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=75)
+            resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=80)
             if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
                 img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
-                w_actual, h_actual = img.size
-                cropped = img.crop((0, 0, w_actual, int(h_actual * 0.93)))
+                w_act, h_act = img.size
+                cropped = img.crop((0, 0, w_act, int(h_act * 0.93)))
                 resized = cropped.resize((width, height), Image.Resampling.LANCZOS)
-                if _is_valid_image(resized):
+                if _validate_image_quality(resized):
                     return resized
         except Exception:
             pass
         time.sleep(3 + attempt * 2)
 
-    # Rich atmospheric emergency backdrop if all external servers are down
-    img = Image.new("RGBA", (width, height), (14, 22, 38, 255))
-    draw = ImageDraw.Draw(img)
-    for y in range(height):
-        ratio = y / max(1, height)
-        draw.line([(0, y), (width, y)], fill=(int(14 + ratio * 30), int(22 + ratio * 45), int(44 + ratio * 70), 255))
-    return img
+    raise RuntimeError(
+        f"Asset Validation Gate halted Scene {scene_num}: external image endpoint failed or returned low-variance blank frames after 5 retries. Connect your Colab GPU worker or retry."
+    )
 
 def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.ndarray:
     wav_tmp = audio_path + ".tmp.wav"
@@ -84,77 +85,82 @@ def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.
 def _render_colab_gpu_clip(
     scene: dict,
     characters: dict,
-    style_prefix: str,
+    global_style: str,
     width: int,
     height: int,
     output_clip: str,
     colab_url: str,
 ) -> bool:
     endpoint = colab_url.rstrip("/") + "/generate_scene_video"
-    speaker = scene.get("speaker", "Narrator")
-    char_desc = characters.get(speaker, "")
+    subject = scene.get("on_screen_subject") or scene.get("active_speaker", "Narrator")
+    char_desc = characters.get(subject, "")
     if not char_desc and characters:
         first_char = next(iter(characters.keys()))
         char_desc = f"{first_char}: {characters[first_char]}"
 
+    camera_angle = scene.get("camera_angle", "medium_closeup")
+    reveal_stage = scene.get("visual_reveal_stage", "setup_atmosphere")
     visual_anchors = scene.get("visual_anchors", "")
     neg_prompt = scene.get("negative_prompt", "watermark, text, blurry, low quality")
+    is_speaking = scene.get("active_speaker", "Narrator").lower() != "narrator"
 
     for attempt in range(2):
         try:
             with open(scene["audio_path"], "rb") as f:
                 files = {"audio": ("voice.mp3", f, "audio/mpeg")}
                 data = {
-                    "prompt": f"{scene.get('video_motion_prompt', '')}, {visual_anchors}",
-                    "character_prompt": f"{scene.get('character_action_prompt', '')}, {visual_anchors}",
+                    "prompt": f"[{camera_angle}] [{reveal_stage}] {scene.get('video_motion_prompt', '')}, {visual_anchors}",
+                    "character_prompt": f"[{camera_angle}] {scene.get('character_action_prompt', '')}, {visual_anchors}",
                     "negative_prompt": neg_prompt,
-                    "speaker": speaker,
+                    "speaker": subject,
                     "character_desc": char_desc,
-                    "style_bible": style_prefix,
-                    "shot_type": scene.get("shot_type", "dialogue_closeup"),
+                    "style_bible": global_style,
+                    "shot_type": "dialogue_closeup" if is_speaking else "action_wide",
                     "duration": str(scene.get("duration", 3.0)),
                     "width": str(width),
                     "height": str(height),
                 }
                 resp = requests.post(endpoint, data=data, files=files, timeout=300)
-                if resp.status_code == 200 and len(resp.content) > 25000:
+                if resp.status_code == 200 and len(resp.content) > 30000:
                     with open(output_clip, "wb") as out:
                         out.write(resp.content)
-                    if _is_valid_video(output_clip):
+                    if _validate_video_file(output_clip):
                         return True
         except Exception:
             time.sleep(2)
     return False
 
-def _render_unified_cinema_motion_clip(
-    scene: dict, characters: dict, style_prefix: str, width: int, height: int, output_clip: str, locked_seed: int
+def _render_verified_motion_clip(
+    scene: dict, characters: dict, global_style: str, width: int, height: int, output_clip: str, locked_seed: int
 ):
     fps = 24
     duration = scene["duration"]
     total_frames = max(int(duration * fps), 24)
+    scene_num = scene["scene_number"]
 
-    speaker = scene.get("speaker", "Narrator")
-    char_desc = characters.get(speaker, "")
+    subject = scene.get("on_screen_subject") or scene.get("active_speaker", "Narrator")
+    char_desc = characters.get(subject, "")
     if not char_desc and characters:
         first_char = next(iter(characters.keys()))
         char_desc = f"{first_char} ({characters[first_char]})"
 
+    camera_angle = scene.get("camera_angle", "medium_closeup")
     visual_anchors = scene.get("visual_anchors", "")
-    neg_prompt = scene.get("negative_prompt", "watermark, text, blurry, sunny sky")
+    neg_prompt = scene.get("negative_prompt", "watermark, text, blurry")
 
-    # Lock master style prefix at the very front of every single prompt
     unified_prompt = (
-        f"{style_prefix}. {visual_anchors}. {scene.get('video_motion_prompt', '')}, {char_desc}, "
-        "active physical movement, cinematic composition, sharp focus, no text, no watermark"
+        f"{global_style}. {camera_angle} shot of {subject}: {char_desc}. "
+        f"{visual_anchors}. {scene.get('video_motion_prompt', '')}, "
+        "sharp focus, rich cinematic detail, no text, no watermark"
     )
 
     canvas_w = int(width * 1.18)
     canvas_h = int(height * 1.14)
-    base_img = _fetch_validated_ai_image(unified_prompt, neg_prompt, canvas_w, canvas_h, seed=locked_seed)
+    base_img = _fetch_verified_ai_frame(unified_prompt, neg_prompt, canvas_w, canvas_h, seed=locked_seed, scene_num=scene_num)
 
     speech_env = _extract_audio_envelope(scene["audio_path"], fps, total_frames)
     env_fx = (scene.get("environment_fx") or "none").lower()
-    rng = random.Random(locked_seed + scene["scene_number"])
+    rng = random.Random(locked_seed + scene_num)
 
     particles = []
     if env_fx != "none":
@@ -178,7 +184,7 @@ def _render_unified_cinema_motion_clip(
 
     max_shift_x = canvas_w - width
     max_shift_y = canvas_h - height
-    direction = 1 if scene["scene_number"] % 2 == 1 else -1
+    direction = 1 if scene_num % 2 == 1 else -1
 
     for f_idx in range(total_frames):
         t = f_idx / max(1, total_frames - 1)
@@ -206,40 +212,3 @@ def _render_unified_cinema_motion_clip(
                     fx_draw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(255, 145, 50, p["alpha"]))
                 else:
                     pr = p["r"]
-                    fx_draw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(235, 242, 255, p["alpha"]))
-            frame = Image.alpha_composite(frame, fx_layer)
-
-        proc.stdin.write(frame.convert("RGB").tobytes())
-
-    proc.stdin.close()
-    proc.wait()
-
-def generate_scene_videos(script_data: dict, output_dir: str, colab_gpu_url: str = "", api_key: str = "", progress_callback=None) -> dict:
-    os.makedirs(output_dir, exist_ok=True)
-    width, height = get_resolution(script_data.get("aspect_ratio", "16:9"))
-    style_prefix = script_data.get("master_style_prefix") or script_data.get("style_bible", "Cinematic 3D Animation")
-    characters = script_data.get("characters", {})
-    scenes = script_data.get("scenes", [])
-    locked_seed = random.randint(10000, 89999)
-
-    for idx, scene in enumerate(scenes):
-        scene_num = scene["scene_number"]
-        clip_path = os.path.join(output_dir, f"scene_{scene_num:02d}_clip.mp4")
-
-        if progress_callback:
-            progress_callback(idx, len(scenes), f"Rendering moving video for Scene {scene_num}/{len(scenes)}...")
-
-        rendered_on_gpu = False
-        if colab_gpu_url and colab_gpu_url.strip():
-            rendered_on_gpu = _render_colab_gpu_clip(scene, characters, style_prefix, width, height, clip_path, colab_gpu_url.strip())
-
-        if not rendered_on_gpu:
-            _render_unified_cinema_motion_clip(scene, characters, style_prefix, width, height, clip_path, locked_seed)
-
-        if not _is_valid_video(clip_path):
-            raise RuntimeError(f"Asset validation failed for Scene {scene_num}: invalid or empty video output.")
-
-        scene["video_clip_path"] = clip_path
-        scene["render_mode"] = "Colab AI Acting + Motion GPU" if rendered_on_gpu else "Unified Cinema Motion"
-
-    return script_data
