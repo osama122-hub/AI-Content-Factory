@@ -22,35 +22,29 @@ def get_resolution(aspect_ratio: str) -> tuple[int, int]:
     return (1280, 720)
 
 def compile_scene_prompt(script_data: dict, scene: dict, boost_cue: bool = False) -> tuple[str, str]:
-    """
-    Programmatic Prompt Compiler:
-    Concatenates [STYLE_PREFIX] + [LOCKED_CHARACTER_TOKEN] + [ACTION_VERB] + [LIGHTING_LOCK]
-    so the LLM can never drift character identity, weather, or landmarks.
-    """
     style_prefix = script_data.get("style_prefix") or script_data.get("global_style_constant", "Cinematic 3D Animation")
     lighting_lock = script_data.get("lighting_lock") or script_data.get("global_weather_time_lock", "dark stormy midnight, pouring rain")
     landmark_lock = script_data.get("landmark_lock", "single solitary landmark, no duplicate buildings")
     characters = script_data.get("characters", {})
 
-    shot_cat = (scene.get("shot_category") or "DIALOGUE_ACTING").upper()
+    shot_cat = (scene.get("shot_category") or scene.get("shot_mode") or "DIALOGUE_ACTING").upper()
     speaker = scene.get("active_speaker", "Narrator")
     if speaker.lower() == "narrator":
         shot_cat = "EVENT_ENVIRONMENT"
 
     location = scene.get("location_setting", "coastal watchtower")
-    action_verb = scene.get("action_verb") or scene.get("video_motion_prompt", "")
+    action_verb = scene.get("action_verb") or scene.get("visual_beat_prompt") or scene.get("video_motion_prompt", "")
     color_cue = (scene.get("required_color_cue") or "none").lower()
     setting = (scene.get("setting_type") or "OUTDOOR_EXTERIOR").upper()
 
     cue_prefix = ""
     if color_cue == "crimson_red_sky":
-    cue_prefix = "vivid glowing crimson red distress flare streaking across pitch-black midnight fog, "
+        cue_prefix = "vivid glowing crimson red distress flare streaking across pitch-black midnight fog, "
 
-
-    if shot_cat == "EVENT_ENVIRONMENT":
+    if shot_cat in ("EVENT_ENVIRONMENT", "ACTION_I2V"):
         compiled = (
-            f"{style_prefix}. {cue_prefix}Wide cinematic event shot at {location}. "
-            f"{action_verb}. {lighting_lock}. {landmark_lock}. Unified full-frame scene, rich depth, sharp focus"
+            f"{style_prefix}. {cue_prefix}Wide cinematic shot at {location}. "
+            f"{action_verb}. {lighting_lock}. {landmark_lock}. Unified full-frame scene, sharp focus"
         )
     else:
         subject = scene.get("on_screen_subject") or speaker
@@ -61,22 +55,17 @@ def compile_scene_prompt(script_data: dict, scene: dict, boost_cue: bool = False
         )
 
     neg_tags = list([
-        "duplicate lighthouse", "two lighthouses", "sunny daytime", "bright blue sky", "golden sunset",
-        "startled wide eyes", "pasted cutout", "green screen halo", "distorted hands", "watermark", "text", "blurry"
+        "duplicate lighthouse", "sunny daytime", "bright blue sky", "golden sunset",
+        "startled wide eyes", "pasted cutout", "watermark", "text", "blurry"
     ])
     if setting == "INDOOR_INTERIOR":
-        neg_tags.extend(["open ocean waves", "outdoor beach", "open sky", "stars"])
-    if shot_cat == "EVENT_ENVIRONMENT":
+        neg_tags.extend(["open ocean waves", "outdoor beach", "open sky"])
+    if shot_cat in ("EVENT_ENVIRONMENT", "ACTION_I2V"):
         neg_tags.extend(["smiling portrait", "talking head closeup"])
 
     return compiled, ", ".join(neg_tags)
 
 def _critic_validate_frame(img: Image.Image, color_cue: str = "none") -> tuple[bool, str]:
-    """
-    Visual-Beat Critic Loop:
-    1. Checks pixel variance & edge energy to reject blank rate-limit frames.
-    2. Checks HSV histograms when a critical color event (like crimson_red_sky) is required.
-    """
     rgb = np.asarray(img.convert("RGB"), dtype=np.uint8)
     arr_f = rgb.astype(np.float32)
     overall_std = float(np.std(arr_f))
@@ -88,7 +77,6 @@ def _critic_validate_frame(img: Image.Image, color_cue: str = "none") -> tuple[b
         return False, "Low pixel variance (blank or flat frame)"
 
     if (color_cue or "").lower() == "crimson_red_sky":
-        # Inspect upper 65% of the frame in HSV space for vivid red flare pixels
         upper_rgb = rgb[: int(rgb.shape[0] * 0.65), :, :]
         hsv = cv2.cvtColor(upper_rgb, cv2.COLOR_RGB2HSV)
         h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
@@ -113,7 +101,7 @@ def _generate_via_huggingface(prompt: str, width: int, height: int, hf_token: st
     client = InferenceClient(token=clean_token)
     for model_name in ("black-forest-labs/FLUX.1-schnell", "stabilityai/stable-diffusion-xl-base-1.0"):
         try:
-            img = client.text_to_image(prompt=prompt[:480], model=model_name, width=min(width, 1024), height=min(height, 1024))
+            img = client.text_to_image(prompt=prompt[:450], model=model_name, width=min(width, 1024), height=min(height, 1024))
             if img is not None:
                 return img.convert("RGBA").resize((width, height), Image.Resampling.LANCZOS)
         except Exception:
@@ -160,6 +148,7 @@ def fetch_critic_approved_frame(script_data: dict, scene: dict, width: int, heig
                 candidate_img = _generate_via_gemini_native(full_query, width, height, api_key)
 
         if candidate_img is None:
+            # Keep URL safely under 380 characters so gen.pollinations.ai never throws HTTP 400
             encoded = urllib.parse.quote(full_query[:260])
             model_name = models[attempt % len(models)]
             if clean_img_key and not clean_img_key.startswith("hf_"):
@@ -185,7 +174,6 @@ def fetch_critic_approved_frame(script_data: dict, scene: dict, width: int, heig
             passed, reason = _critic_validate_frame(candidate_img, color_cue=color_cue)
             if passed:
                 return candidate_img
-            # On final attempt, accept if pixel variance passed even if color threshold was subtle
             if attempt == 3 and "Low pixel variance" not in reason:
                 return candidate_img
             last_reason = reason
