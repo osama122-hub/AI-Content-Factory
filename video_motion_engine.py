@@ -85,27 +85,36 @@ def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: s
             continue
     return None
 
-def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, height: int, seed: int, scene_num: int, api_key: str = "") -> Image.Image:
+def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, height: int, seed: int, scene_num: int, api_key: str = "", image_api_key: str = "") -> Image.Image:
     full_query = f"{prompt}. Avoid: {negative_prompt}"
+
+    # 1. Try Hugging Face Free Router if hf_ token provided
+    hf_img = _generate_via_huggingface(full_query, width, height, image_api_key)
+    if hf_img is not None:
+        return hf_img
+
+    # 2. Try Gemini Native Image if billing-enabled key
     gemini_img = _generate_via_gemini_native(full_query, width, height, api_key)
     if gemini_img is not None:
         return gemini_img
 
+    # 3. Try Pollinations (authenticated gen.pollinations.ai if key provided, or public image.pollinations.ai)
     encoded = urllib.parse.quote(full_query[:440])
     req_h = int(height * 1.08)
-    # Build subdomains dynamically so nothing strips the prefix
-    img_host = "https://" + "image." + "pollinations.ai"
-    gen_host = "https://" + "gen." + "pollinations.ai"
-    domains = (img_host, gen_host)
-    models = ("flux", "turbo")
+    headers = {"User-Agent": "Mozilla/5.0"}
+    if image_api_key and not image_api_key.startswith("hf_"):
+        headers["Authorization"] = f"Bearer {image_api_key.strip()}"
+        base_host = "https://" + "gen." + "pollinations.ai"
+    else:
+        base_host = "https://" + "image." + "pollinations.ai"
 
+    models = ("flux", "turbo")
     for attempt in range(5):
-        domain = domains[attempt % len(domains)]
         model_name = models[attempt % len(models)]
         cur_seed = seed + (attempt * 31)
-        url = domain + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
+        url = base_host + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
         try:
-            resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=85)
+            resp = requests.get(url, headers=headers, timeout=85)
             if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
                 img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
                 w_act, h_act = img.size
@@ -115,9 +124,9 @@ def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, heig
                     return resized
         except Exception:
             pass
-        time.sleep(7 + attempt * 3)
+        time.sleep(6 + attempt * 3)
 
-    raise RuntimeError(f"Asset Validation Gate halted Scene {scene_num}: both Gemini Image and backup endpoints failed after retries.")
+    raise RuntimeError(f"Asset Validation Gate halted Scene {scene_num}: add a free Pollinations or Hugging Face key in the sidebar to bypass shared IP rate limits.")
 
 def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.ndarray:
     wav_tmp = audio_path + ".tmp.wav"
@@ -232,27 +241,19 @@ def _render_depth_parallax_motion_clip(scene: dict, characters: dict, global_sty
     proc.stdin.close()
     proc.wait()
 
-def generate_scene_videos(script_data: dict, output_dir: str, colab_gpu_url: str = "", api_key: str = "", progress_callback=None) -> dict:
-    os.makedirs(output_dir, exist_ok=True)
-    width, height = get_resolution(script_data.get("aspect_ratio", "16:9"))
-    global_style = script_data.get("global_style_constant") or script_data.get("style_bible", "Cinematic 3D Animation")
-    characters = script_data.get("characters", {})
-    scenes = list(script_data.get("scenes") or ())
-    locked_seed = random.randint(10000, 89999)
-
-    for idx, scene in enumerate(scenes):
-        scene_num = scene["scene_number"]
-        clip_path = os.path.join(output_dir, f"scene_{scene_num:02d}_clip.mp4")
-
-        if progress_callback:
-            progress_callback(idx, len(scenes), f"Rendering 3D depth-parallax scene {scene_num}/{len(scenes)}...")
-
-        _render_depth_parallax_motion_clip(scene, characters, global_style, width, height, clip_path, locked_seed, api_key=api_key)
-
-        if not _validate_video_file(clip_path):
-            raise RuntimeError(f"Asset validation failed for Scene {scene_num}: invalid video output.")
-
-        scene["video_clip_path"] = clip_path
-        scene["render_mode"] = "Standalone 3D Depth-Parallax Engine"
-
-    return script_data
+def _generate_via_huggingface(prompt: str, width: int, height: int, hf_token: str):
+    if not hf_token or not hf_token.startswith("hf_"):
+        return None
+    api_url = "https://" + "router.huggingface.co" + "/hf-inference/models/black-forest-labs/FLUX.1-schnell"
+    headers = {"Authorization": f"Bearer {hf_token}", "Content-Type": "application/json"}
+    payload = {"inputs": prompt[:450], "parameters": {"width": min(width, 1024), "height": min(height, 1024)}}
+    try:
+        resp = requests.post(api_url, headers=headers, json=payload, timeout=60)
+        if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
+            img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
+            resized = img.resize((width, height), Image.Resampling.LANCZOS)
+            if _validate_image_quality(resized):
+                return resized
+    except Exception:
+        pass
+    return None
