@@ -32,7 +32,7 @@ def _create_scene_srt(scene: dict, srt_path: str, is_vertical: bool = False) -> 
 
     wrap_width = 28 if is_vertical else 42
     caption = _clean_cinema_caption(dialogue, max_chars_per_line=wrap_width)
-    start_ts = _format_srt_timestamp(0.12)
+    start_ts = _format_srt_timestamp(0.10)
     end_ts = _format_srt_timestamp(max(0.4, duration - 0.25))
 
     with open(srt_path, "w", encoding="utf-8") as f:
@@ -103,7 +103,6 @@ def assemble_final_movie(
         post_pause = float(scene.get("post_pause", 0.45))
         sfx_mood = scene.get("sfx_mood", "calm_breeze")
         beat_sfx = scene.get("beat_sfx", "none")
-        is_last_scene = idx == (len(scenes) - 1)
         norm_clip = os.path.join(output_dir, f"norm_{scene_num:02d}.mp4")
 
         vf_filters = ["fps=24", grade_filter, "format=yuv420p"]
@@ -123,24 +122,18 @@ def assemble_final_movie(
                 )
                 vf_filters.append(f"subtitles='{escaped_srt}':force_style='{style_str}'")
 
-        # Add extra buffer so cross-dissolves and ending fade never clip spoken dialogue
-        extra_hold = (post_pause + 1.2) if is_last_scene else (post_pause + 0.45)
+        extra_hold = post_pause + 0.45
         total_out_dur = duration + extra_hold
         vf_filters.append(f"tpad=stop_mode=clone:stop_duration={extra_hold}")
-        if is_last_scene:
-            fade_start = max(0.5, total_out_dur - 0.9)
-            vf_filters.append(f"fade=t=out:st={fade_start}:d=0.9")
-
         vf_chain = ",".join(vf_filters)
 
         if add_ambience:
             sfx_gen = _build_sfx_and_beat_filter(sfx_mood, beat_sfx, total_out_dur)
-            af_tail = f",afade=t=out:st={max(0.5, total_out_dur - 0.9)}:d=0.9" if is_last_scene else ""
             filter_complex = (
                 f"{sfx_gen};"
                 f"[0:a]aresample=44100,apad=pad_dur={extra_hold},asplit=2[voice][sc];"
                 "[sfx][sc]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=350[ducked_sfx];"
-                f"[voice][ducked_sfx]amix=inputs=2:duration=first:dropout_transition=0{af_tail}[aout]"
+                "[voice][ducked_sfx]amix=inputs=2:duration=first:dropout_transition=0[aout]"
             )
             cmd = [
                 "ffmpeg", "-y", "-i", raw_clip,
@@ -166,60 +159,59 @@ def assemble_final_movie(
         processed_clips.append(norm_clip)
         clip_durations.append(total_out_dur)
 
+    pre_outro_path = os.path.join(output_dir, "pre_outro.mp4")
     final_video_path = os.path.join(output_dir, "final_production.mp4")
 
     if len(processed_clips) == 1:
-        os.replace(processed_clips[0], final_video_path)
-        return final_video_path
+        os.replace(processed_clips[0], pre_outro_path)
+        total_vid_dur = clip_durations[0]
+    else:
+        fade_dur = 0.4
+        inputs = list()
+        for clip in processed_clips:
+            inputs.extend(["-i", clip])
 
-    # Chain smooth 0.4s cinema cross-dissolves (xfade) and L-cut audio bridges (acrossfade)
-    fade_dur = 0.4
-    inputs = list()
-    for clip in processed_clips:
-        inputs.extend(["-i", clip])
+        filter_parts = list()
+        cur_v = "[0:v]"
+        cur_a = "[0:a]"
+        cumulative_offset = clip_durations[0] - fade_dur
 
-    filter_parts = list()
-    cur_v = "[0:v]"
-    cur_a = "[0:a]"
-    cumulative_offset = clip_durations[0] - fade_dur
+        for i in range(1, len(processed_clips)):
+            next_v = f"[{i}:v]"
+            next_a = f"[{i}:a]"
+            out_v = f"[v{i}]" if i < len(processed_clips) - 1 else "[vout]"
+            out_a = f"[a{i}]" if i < len(processed_clips) - 1 else "[aout]"
 
-    for i in range(1, len(processed_clips)):
-        next_v = f"[{i}:v]"
-        next_a = f"[{i}:a]"
-        out_v = f"[v{i}]" if i < len(processed_clips) - 1 else "[vout]"
-        out_a = f"[a{i}]" if i < len(processed_clips) - 1 else "[aout]"
+            filter_parts.append(f"{cur_v}{next_v}xfade=transition=fade:duration={fade_dur}:offset={cumulative_offset:.3f}{out_v}")
+            filter_parts.append(f"{cur_a}{next_a}acrossfade=d={fade_dur}:c1=tri:c2=tri{out_a}")
 
-        filter_parts.append(f"{cur_v}{next_v}xfade=transition=fade:duration={fade_dur}:offset={cumulative_offset:.3f}{out_v}")
-        filter_parts.append(f"{cur_a}{next_a}acrossfade=d={fade_dur}:c1=tri:c2=tri{out_a}")
+            cur_v = out_v
+            cur_a = out_a
+            cumulative_offset += clip_durations[i] - fade_dur
 
-        cur_v = out_v
-        cur_a = out_a
-        cumulative_offset += clip_durations[i] - fade_dur
+        xfade_cmd = [
+            "ffmpeg", "-y",
+            *inputs,
+            "-filter_complex", ";".join(filter_parts),
+            "-map", "[vout]", "-map", "[aout]",
+            "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
+            pre_outro_path,
+        ]
+        subprocess.run(xfade_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        total_vid_dur = sum(clip_durations) - fade_dur * (len(processed_clips) - 1)
 
-    xfade_cmd = [
-        "ffmpeg", "-y",
-        *inputs,
-        "-filter_complex", ";".join(filter_parts),
-        "-map", "[vout]", "-map", "[aout]",
+    hold_dur = 1.0
+    fade_dur_out = 0.8
+    fade_start = max(0.5, (total_vid_dur + hold_dur) - fade_dur_out)
+    outro_cmd = [
+        "ffmpeg", "-y", "-i", pre_outro_path,
+        "-vf", f"tpad=stop_mode=clone:stop_duration={hold_dur},fade=t=out:st={fade_start:.3f}:d={fade_dur_out}",
+        "-af", f"apad=pad_dur={hold_dur},afade=t=out:st={fade_start:.3f}:d={fade_dur_out}",
         "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
         final_video_path,
     ]
-    subprocess.run(xfade_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    subprocess.run(outro_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
     return final_video_path
-
-total_vid_dur = sum(clip_durations) - fade_dur * (len(processed_clips) - 1)
-hold_dur = 1.0
-fade_dur_out = 0.8
-fade_start = max(0.5, (total_vid_dur + hold_dur) - fade_dur_out)
-outro_cmd = [
-    "ffmpeg", "-y", "-i", pre_outro_path,
-    "-vf", f"tpad=stop_mode=clone:stop_duration={hold_dur},fade=t=out:st={fade_start:.3f}:d={fade_dur_out}",
-    "-af", f"apad=pad_dur={hold_dur},afade=t=out:st={fade_start:.3f}:d={fade_dur_out}",
-    "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
-    "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
-    final_video_path,
-]
-subprocess.run(outro_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-
