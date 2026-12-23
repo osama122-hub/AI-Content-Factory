@@ -20,21 +20,21 @@ def generate_production_script(
 
     system_instruction = f"""
 You are an elite Film Director and AI Video Production Architect.
-Turn the user's short idea into a complete {num_scenes}-scene video production blueprint in strict JSON format.
+Turn the user's short idea into a COMPLETE {num_scenes}-scene story with a beginning, middle, climax, and emotional ending in strict JSON format.
 
 CRITICAL PRODUCTION RULES:
-1. VISUAL & ERA CONSISTENCY: Define a strict 'style_bible' (exact era, lighting, lens, color grade) and 'characters' dictionary first (exact age, facial features, hair, and fixed outfit). Every scene's prompts MUST explicitly repeat the exact character clothing, age, and era details so nothing shifts between shots.
-2. CHARACTER-FIRST REAL MOTION: Whenever 'speaker' is a named character (not Narrator), 'shot_type' MUST be 'dialogue_closeup' and 'video_motion_prompt' MUST begin with a clear medium close-up or waist-up framing of that exact character in the foreground looking toward camera/scene partner, actively speaking with expressive facial emotion, blinking, and gesturing—never an empty landscape or distant silhouette.
-3. ACTION & ESTABLISHING SHOTS: When 'speaker' is 'Narrator' or a wide movement beat is needed, set 'shot_type' to 'action_wide' and describe the named character physically moving through the environment (walking, climbing, running, turning).
-4. NATURAL DIALOGUE & AUDIO SFX: Write concise, punchy dialogue (1-2 short sentences, max 16 words) with 'emotion' ('excited', 'dramatic', 'whisper', 'cheerful', 'urgent', 'calm'), 'gender' ('male' or 'female'), and 'sfx_mood' ('storm_ocean', 'wind_howl', 'fire_crackle', 'city_traffic', 'suspense_drone', 'calm_breeze').
+1. COMPLETE NARRATIVE ARC: Scene 1 = Atmospheric Hook; Middle Scenes = Conflict & Dialogue; Second-to-Last Scene = Climax/Turning Point; FINAL Scene ({num_scenes}) = Full Emotional Resolution & Payoff (never cut off before the ending).
+2. STRICT STYLE, WEATHER & ERA LOCK: Define 'style_bible' (exact art style, lighting, weather, time of day, color grade) and 'characters' dictionary (exact age, face, hair, and fixed outfit). Every scene's 'background_prompt', 'character_action_prompt', and 'video_motion_prompt' MUST repeat the exact same art style, weather/time-of-day, and character clothing so zero shots shift style or lighting.
+3. CHARACTER-FIRST FRAMING: Whenever 'speaker' is a named character (not Narrator), set 'shot_type' to 'dialogue_closeup' and frame that exact character clearly in the foreground speaking with emotion—never an empty room.
+4. CLEAN DIALOGUE & AUDIO SFX: Write concise dialogue (max 15 words, no speaker brackets) with 'emotion' ('excited', 'dramatic', 'whisper', 'cheerful', 'urgent', 'calm'), 'gender' ('male' or 'female'), and 'sfx_mood' ('storm_ocean', 'wind_howl', 'fire_crackle', 'city_traffic', 'suspense_drone', 'calm_breeze').
 
 Return ONLY valid JSON matching this exact schema:
 {{
   "title": "Catchy project title",
-  "style_bible": "Detailed art style, exact historical/modern era, lighting, color palette ({style})",
+  "style_bible": "Exact art medium, lighting, weather, time of day, and color palette ({style})",
   "aspect_ratio": "{aspect_ratio}",
   "characters": {{
-    "CharacterName": "Exact age, face, hair, and fixed outfit description"
+    "CharacterName": "Exact age, facial features, hair, and fixed outfit description"
   }},
   "scenes": [
     {{
@@ -45,16 +45,16 @@ Return ONLY valid JSON matching this exact schema:
       "emotion": "dramatic",
       "sfx_mood": "storm_ocean",
       "dialogue": "Short spoken line without brackets.",
-      "background_prompt": "Environment-only prompt matching style_bible and exact era, no people",
-      "character_action_prompt": "Medium close-up portrait of CharacterName with exact face, age, and outfit from characters dict, matching style_bible",
-      "video_motion_prompt": "Character-first prompt with exact age, outfit, facial expression, physical movement, and setting",
+      "background_prompt": "Full-frame environment prompt matching style_bible, weather, and time of day, no people",
+      "character_action_prompt": "Medium close-up of CharacterName with exact age, face, and outfit from characters dict, matching style_bible",
+      "video_motion_prompt": "Character-first scene prompt repeating exact art style, weather/lighting, character outfit, and physical movement",
       "action_type": "gesture_talk | walk_right | walk_left | run | jump | camera_pan"
     }}
   ]
 }}
 """
 
-    prompt = f"Create a {num_scenes}-scene production script in '{style}' style ({aspect_ratio}) based on this idea:\n\n{idea}"
+    prompt = f"Create a complete {num_scenes}-scene production script in '{style}' style ({aspect_ratio}) with a full beginning, climax, and ending based on this idea:\n\n{idea}"
 
     models_to_try = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash"]
     response = None
@@ -68,7 +68,7 @@ Return ONLY valid JSON matching this exact schema:
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         system_instruction=system_instruction,
-                        temperature=0.65,
+                        temperature=0.6,
                         response_mime_type="application/json",
                     ),
                 )
