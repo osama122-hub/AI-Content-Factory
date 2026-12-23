@@ -120,8 +120,9 @@ def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: s
 
 def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, height: int, seed: int, scene_num: int, api_key: str = "", image_api_key: str = "") -> Image.Image:
     full_query = f"{prompt}. Avoid: {negative_prompt}"
+    clean_img_key = (image_api_key or "").strip().strip("'\"")
 
-    hf_img = _generate_via_huggingface(full_query, width, height, seed, image_api_key)
+    hf_img = _generate_via_huggingface(full_query, width, height, seed, clean_img_key)
     if hf_img is not None:
         return hf_img
 
@@ -132,19 +133,24 @@ def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, heig
     encoded = urllib.parse.quote(full_query[:440])
     req_h = int(height * 1.08)
     headers = {"User-Agent": "Mozilla/5.0"}
-    if image_api_key and not image_api_key.startswith("hf_"):
-        headers["Authorization"] = f"Bearer {image_api_key.strip()}"
-        base_host = "https://" + "gen." + "pollinations.ai"
-    else:
-        base_host = "https://" + "image." + "pollinations.ai"
-
     models = ("flux", "turbo")
+    last_status = ""
+
     for attempt in range(4):
         model_name = models[attempt % len(models)]
         cur_seed = seed + (attempt * 37)
-        url = base_host + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
+
+        if clean_img_key and not clean_img_key.startswith("hf_"):
+            headers["Authorization"] = f"Bearer {clean_img_key}"
+            base_host = "https://" + "gen." + "pollinations.ai"
+            url = base_host + "/image/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true&key={clean_img_key}"
+        else:
+            base_host = "https://" + "image." + "pollinations.ai"
+            url = base_host + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
+
         try:
             resp = requests.get(url, headers=headers, timeout=85)
+            last_status = f"HTTP {resp.status_code}"
             if resp.status_code == 200 and "image" in resp.headers.get("content-type", ""):
                 img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
                 w_act, h_act = img.size
@@ -152,11 +158,11 @@ def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, heig
                 resized = cropped.resize((width, height), Image.Resampling.LANCZOS)
                 if _validate_image_quality(resized):
                     return resized
-        except Exception:
-            pass
-        time.sleep(5 + attempt * 3)
+        except Exception as ex:
+            last_status = str(ex)
+        time.sleep(3 + attempt * 2)
 
-    raise RuntimeError(f"Asset Validation Gate halted Scene {scene_num}: image endpoints timed out after retries.")
+    raise RuntimeError(f"Asset Validation Gate halted Scene {scene_num} ({last_status}).")
 
 def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.ndarray:
     wav_tmp = audio_path + ".tmp.wav"
