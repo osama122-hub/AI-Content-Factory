@@ -18,32 +18,56 @@ def get_resolution(aspect_ratio: str) -> tuple[int, int]:
     return (1280, 720)
 
 def _validate_image_quality(img: Image.Image) -> bool:
-    """Rejects blank gradients, solid color errors, and washed-out frames."""
     arr = np.asarray(img.convert("RGB"), dtype=np.float32)
     overall_std = float(np.std(arr))
-    # Compute spatial gradient sharpness so smooth blank gradients are rejected
     dx = np.abs(arr[:, 1:, :] - arr[:, :-1, :])
     dy = np.abs(arr[1:, :, :] - arr[:-1, :, :])
     edge_energy = float(np.mean(dx) + np.mean(dy))
     return overall_std > 24.0 and edge_energy > 4.5
 
 def _validate_video_file(video_path: str) -> bool:
-    """Verifies file size, stream integrity, and non-blank frame variance."""
     if not os.path.exists(video_path) or os.path.getsize(video_path) < 30000:
         return False
     cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=nb_frames,duration", "-of", "csv=p=0", video_path]
     res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     return bool(res.stdout.strip())
 
+def _build_strict_env_constraints(scene: dict) -> tuple[str, str]:
+    """Derives hard positive and negative visual constraints from setting_type & weather_state."""
+    setting = (scene.get("setting_type") or "OUTDOOR_EXTERIOR").upper()
+    weather = (scene.get("weather_state") or "DRIVING_RAIN_STORM").upper()
+
+    pos_tags = list()
+    neg_tags = list(["empty room", "still life object", "ceramic pitcher", "table without people", "anime style shift", "watermark", "text", "blurry", "ghosting", "cutout"])
+
+    if setting == "INDOOR_INTERIOR":
+        pos_tags.append("strictly inside enclosed interior room, wooden walls, warm lantern glow")
+        neg_tags.extend(["ocean waves", "sea cave", "open sky", "outdoor beach", "cliffs", "stars"])
+    else:
+        pos_tags.append("outdoor exterior coastal environment")
+        neg_tags.extend(["indoor living room", "bedroom"])
+
+    if weather == "THICK_MIDNIGHT_FOG":
+        pos_tags.append("dense pitch-black midnight fog, heavy mist, zero visibility sky")
+        neg_tags.extend(["clear starry sky", "bright stars", "golden sunset", "sunny day", "blue sky"])
+    elif weather == "DRIVING_RAIN_STORM":
+        pos_tags.append("dark stormy midnight gale, heavy pouring rain, dark storm clouds")
+        neg_tags.extend(["sunny sky", "golden sunset", "calm clear weather", "stars"])
+    elif weather == "WARM_LANTERN_INTERIOR":
+        pos_tags.append("dim moody candle and oil-lantern interior lighting, deep shadows")
+        neg_tags.extend(["daylight", "sunbeams", "outdoor ocean"])
+
+    return ", ".join(pos_tags), ", ".join(neg_tags)
+
 def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, height: int, seed: int, scene_num: int) -> Image.Image:
     full_query = f"{prompt} | avoid: {negative_prompt}"
-    encoded = urllib.parse.quote(full_query[:460])
+    encoded = urllib.parse.quote(full_query[:470])
     req_h = int(height * 1.08)
     models = ("flux", "turbo")
 
     for attempt in range(5):
         model_name = models[attempt % len(models)]
-        cur_seed = seed + (attempt * 29)
+        cur_seed = seed + (attempt * 31)
         url = "https://pollinations.ai" + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
         try:
             resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=80)
@@ -59,7 +83,7 @@ def _fetch_verified_ai_frame(prompt: str, negative_prompt: str, width: int, heig
         time.sleep(3 + attempt * 2)
 
     raise RuntimeError(
-        f"Asset Validation Gate halted Scene {scene_num}: external image endpoint failed or returned low-variance blank frames after 5 retries. Connect your Colab GPU worker or retry."
+        f"Asset Validation Gate halted Scene {scene_num}: image endpoint returned low-variance or timed-out frames after 5 retries."
     )
 
 def _extract_audio_envelope(audio_path: str, fps: int, total_frames: int) -> np.ndarray:
@@ -93,15 +117,13 @@ def _render_colab_gpu_clip(
 ) -> bool:
     endpoint = colab_url.rstrip("/") + "/generate_scene_video"
     subject = scene.get("on_screen_subject") or scene.get("active_speaker", "Narrator")
+    if subject.lower() == "narrator" and characters:
+        subject = next(iter(characters.keys()))
     char_desc = characters.get(subject, "")
-    if not char_desc and characters:
-        first_char = next(iter(characters.keys()))
-        char_desc = f"{first_char}: {characters[first_char]}"
 
     camera_angle = scene.get("camera_angle", "medium_closeup")
-    reveal_stage = scene.get("visual_reveal_stage", "setup_atmosphere")
+    pos_env, neg_env = _build_strict_env_constraints(scene)
     visual_anchors = scene.get("visual_anchors", "")
-    neg_prompt = scene.get("negative_prompt", "watermark, text, blurry, low quality")
     is_speaking = scene.get("active_speaker", "Narrator").lower() != "narrator"
 
     for attempt in range(2):
@@ -109,9 +131,9 @@ def _render_colab_gpu_clip(
             with open(scene["audio_path"], "rb") as f:
                 files = {"audio": ("voice.mp3", f, "audio/mpeg")}
                 data = {
-                    "prompt": f"[{camera_angle}] [{reveal_stage}] {scene.get('video_motion_prompt', '')}, {visual_anchors}",
-                    "character_prompt": f"[{camera_angle}] {scene.get('character_action_prompt', '')}, {visual_anchors}",
-                    "negative_prompt": neg_prompt,
+                    "prompt": f"{global_style}. {camera_angle} of {subject} ({char_desc}), {pos_env}, {visual_anchors}, {scene.get('video_motion_prompt', '')}",
+                    "character_prompt": f"{global_style}. {camera_angle} portrait of {subject} ({char_desc}), {pos_env}, {visual_anchors}",
+                    "negative_prompt": neg_env,
                     "speaker": subject,
                     "character_desc": char_desc,
                     "style_bible": global_style,
@@ -130,48 +152,49 @@ def _render_colab_gpu_clip(
             time.sleep(2)
     return False
 
-def _render_verified_motion_clip(
+def _render_unified_fullframe_clip(
     scene: dict, characters: dict, global_style: str, width: int, height: int, output_clip: str, locked_seed: int
 ):
+    """Unified full-frame composition (zero sprite cutout pasting or ghosting halos)."""
     fps = 24
     duration = scene["duration"]
     total_frames = max(int(duration * fps), 24)
     scene_num = scene["scene_number"]
 
     subject = scene.get("on_screen_subject") or scene.get("active_speaker", "Narrator")
+    if subject.lower() == "narrator" and characters:
+        subject = next(iter(characters.keys()))
     char_desc = characters.get(subject, "")
-    if not char_desc and characters:
-        first_char = next(iter(characters.keys()))
-        char_desc = f"{first_char} ({characters[first_char]})"
 
     camera_angle = scene.get("camera_angle", "medium_closeup")
+    pos_env, neg_env = _build_strict_env_constraints(scene)
     visual_anchors = scene.get("visual_anchors", "")
-    neg_prompt = scene.get("negative_prompt", "watermark, text, blurry")
 
     unified_prompt = (
-        f"{global_style}. {camera_angle} shot of {subject}: {char_desc}. "
-        f"{visual_anchors}. {scene.get('video_motion_prompt', '')}, "
-        "sharp focus, rich cinematic detail, no text, no watermark"
+        f"{global_style}. {camera_angle} shot featuring {subject} ({char_desc}) clearly visible in frame. "
+        f"{pos_env}. {visual_anchors}. {scene.get('video_motion_prompt', '')}, "
+        "single unified scene, natural lighting integration, sharp focus"
     )
 
-    canvas_w = int(width * 1.18)
-    canvas_h = int(height * 1.14)
-    base_img = _fetch_verified_ai_frame(unified_prompt, neg_prompt, canvas_w, canvas_h, seed=locked_seed, scene_num=scene_num)
+    canvas_w = int(width * 1.16)
+    canvas_h = int(height * 1.12)
+    base_img = _fetch_verified_ai_frame(unified_prompt, neg_env, canvas_w, canvas_h, seed=locked_seed, scene_num=scene_num)
 
     speech_env = _extract_audio_envelope(scene["audio_path"], fps, total_frames)
+    setting = (scene.get("setting_type") or "OUTDOOR_EXTERIOR").upper()
     env_fx = (scene.get("environment_fx") or "none").lower()
-    rng = random.Random(locked_seed + scene_num)
+    if setting == "INDOOR_INTERIOR" and env_fx in ("storm_rain", "ocean_spray"):
+        env_fx = "none"
 
-    particles = []
+    rng = random.Random(locked_seed + scene_num)
+    particles = list()
     if env_fx != "none":
-        count = 45 if env_fx == "storm_rain" else 22
+        count = 45 if env_fx == "storm_rain" else 20
         for _ in range(count):
             if env_fx == "storm_rain":
                 particles.append({"x": rng.uniform(0, width), "y": rng.uniform(0, height), "vx": -4.5, "vy": 14.0, "len": rng.randint(12, 22), "alpha": rng.randint(95, 165)})
             elif env_fx == "fire_embers":
                 particles.append({"x": rng.uniform(0, width), "y": rng.uniform(0, height), "vx": rng.uniform(-1.2, 1.2), "vy": rng.uniform(-3.0, -1.0), "r": rng.randint(2, 4), "alpha": rng.randint(120, 210)})
-            else:
-                particles.append({"x": rng.uniform(0, width), "y": rng.uniform(0, height), "vx": rng.uniform(-1.2, 1.2), "vy": rng.uniform(-1.0, 0.5), "r": rng.randint(1, 3), "alpha": rng.randint(50, 110)})
 
     ffmpeg_cmd = [
         "ffmpeg", "-y", "-f", "rawvideo", "-vcodec", "rawvideo",
@@ -184,31 +207,3 @@ def _render_verified_motion_clip(
 
     max_shift_x = canvas_w - width
     max_shift_y = canvas_h - height
-    direction = 1 if scene_num % 2 == 1 else -1
-
-    for f_idx in range(total_frames):
-        t = f_idx / max(1, total_frames - 1)
-        sec = f_idx / fps
-        voice_amp = float(speech_env[f_idx])
-
-        prog = t if direction == 1 else (1.0 - t)
-        cx = int(prog * max_shift_x)
-        cy = int((max_shift_y * 0.5) + math.sin(sec * 1.6) * (max_shift_y * 0.3) - (voice_amp * 5))
-        cy = max(0, min(max_shift_y, cy))
-
-        frame = base_img.crop((cx, cy, cx + width, cy + height)).copy()
-
-        if env_fx != "none":
-            fx_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-            fx_draw = ImageDraw.Draw(fx_layer)
-            for p in particles:
-                p["x"] = (p["x"] + p["vx"]) % width
-                p["y"] = (p["y"] + p["vy"]) % height
-                px, py = int(p["x"]), int(p["y"])
-                if env_fx == "storm_rain":
-                    fx_draw.line([(px, py), (px - 5, py + p["len"])], fill=(200, 220, 245, p["alpha"]), width=1)
-                elif env_fx == "fire_embers":
-                    pr = p["r"]
-                    fx_draw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(255, 145, 50, p["alpha"]))
-                else:
-                    pr = p["r"]
