@@ -214,11 +214,32 @@ def _render_unified_cinema_motion_clip(
     proc.stdin.close()
     proc.wait()
 
-def generate_scene_videos(
-    script_data: dict,
-    output_dir: str,
-    colab_gpu_url: str = "",
-    api_key: str = "",
-    progress_callback=None,
-) -> dict:
+def generate_scene_videos(script_data: dict, output_dir: str, colab_gpu_url: str = "", api_key: str = "", progress_callback=None) -> dict:
     os.makedirs(output_dir, exist_ok=True)
+    width, height = get_resolution(script_data.get("aspect_ratio", "16:9"))
+    style_prefix = script_data.get("master_style_prefix") or script_data.get("style_bible", "Cinematic 3D Animation")
+    characters = script_data.get("characters", {})
+    scenes = script_data.get("scenes", [])
+    locked_seed = random.randint(10000, 89999)
+
+    for idx, scene in enumerate(scenes):
+        scene_num = scene["scene_number"]
+        clip_path = os.path.join(output_dir, f"scene_{scene_num:02d}_clip.mp4")
+
+        if progress_callback:
+            progress_callback(idx, len(scenes), f"Rendering moving video for Scene {scene_num}/{len(scenes)}...")
+
+        rendered_on_gpu = False
+        if colab_gpu_url and colab_gpu_url.strip():
+            rendered_on_gpu = _render_colab_gpu_clip(scene, characters, style_prefix, width, height, clip_path, colab_gpu_url.strip())
+
+        if not rendered_on_gpu:
+            _render_unified_cinema_motion_clip(scene, characters, style_prefix, width, height, clip_path, locked_seed)
+
+        if not _is_valid_video(clip_path):
+            raise RuntimeError(f"Asset validation failed for Scene {scene_num}: invalid or empty video output.")
+
+        scene["video_clip_path"] = clip_path
+        scene["render_mode"] = "Colab AI Acting + Motion GPU" if rendered_on_gpu else "Unified Cinema Motion"
+
+    return script_data
