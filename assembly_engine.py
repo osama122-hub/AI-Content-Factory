@@ -26,17 +26,14 @@ def _clean_cinema_caption(dialogue: str, max_chars_per_line: int = 32) -> str:
 def _create_scene_srt(scene: dict, srt_path: str, is_vertical: bool = False) -> bool:
     dialogue = scene.get("dialogue", "").strip()
     duration = float(scene.get("duration", 3.0))
-
     if not dialogue:
         with open(srt_path, "w", encoding="utf-8") as f:
             f.write("")
         return False
-
     wrap_width = 26 if is_vertical else 38
     caption = _clean_cinema_caption(dialogue, max_chars_per_line=wrap_width)
     start_ts = _format_srt_timestamp(0.10)
     end_ts = _format_srt_timestamp(max(0.4, duration - 0.25))
-
     with open(srt_path, "w", encoding="utf-8") as f:
         f.write(f"1\n{start_ts} --> {end_ts}\n{caption}\n\n")
     return True
@@ -85,12 +82,7 @@ def _build_sfx_and_beat_filter(sfx_mood: str, beat_sfx: str, duration: float) ->
 
     return f"{base_sfx};{one_shot};[base_sfx][beat]amix=inputs=2:duration=first:dropout_transition=0[sfx]"
 
-def assemble_final_movie(
-    script_data: dict,
-    output_dir: str,
-    burn_subtitles: bool = True,
-    add_ambience: bool = True,
-) -> str:
+def assemble_final_movie(script_data: dict, output_dir: str, burn_subtitles: bool = True, add_ambience: bool = True) -> str:
     os.makedirs(output_dir, exist_ok=True)
     scenes = list(script_data.get("scenes") or ())
     if not scenes:
@@ -98,36 +90,25 @@ def assemble_final_movie(
 
     is_vertical = script_data.get("aspect_ratio", "16:9") == "9:16"
     language = script_data.get("language", "English")
-    color_grade = script_data.get("color_grade", "teal_amber_cinema")
-    grade_filter = _get_color_grade_filter(color_grade)
+    grade_filter = _get_color_grade_filter(script_data.get("color_grade", "teal_amber_cinema"))
     processed_clips = list()
     clip_durations = list()
 
-    for idx, scene in enumerate(scenes):
+    for scene in scenes:
         scene_num = scene["scene_number"]
         raw_clip = scene["video_clip_path"]
         duration = float(scene.get("duration", 3.0))
         post_pause = float(scene.get("post_pause", 0.35))
-        sfx_mood = scene.get("sfx_mood", "calm_breeze")
-        beat_sfx = scene.get("beat_sfx", "none")
         norm_clip = os.path.join(output_dir, f"norm_{scene_num:02d}.mp4")
 
         vf_filters = ["fps=24", grade_filter, "format=yuv420p"]
-
-        # Skip FFmpeg Latin subtitle burn for Urdu/Hindi unless custom font is loaded, or burn clean English captions
         if burn_subtitles and language == "English":
             srt_path = os.path.join(output_dir, f"sub_{scene_num:02d}.srt")
-            has_subs = _create_scene_srt(scene, srt_path, is_vertical=is_vertical)
-            if has_subs:
+            if _create_scene_srt(scene, srt_path, is_vertical=is_vertical):
                 escaped_srt = srt_path.replace("\\", "/").replace(":", "\\:")
                 font_size = 11 if is_vertical else 14
                 margin_v = 36 if is_vertical else 24
-                style_str = (
-                    f"FontName=DejaVu Sans,FontSize={font_size},Bold=1,"
-                    "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
-                    "BorderStyle=1,Outline=1.6,Shadow=1.0,"
-                    f"Alignment=2,MarginV={margin_v}"
-                )
+                style_str = f"FontName=DejaVu Sans,FontSize={font_size},Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=1.6,Shadow=1.0,Alignment=2,MarginV={margin_v}"
                 vf_filters.append(f"subtitles='{escaped_srt}':force_style='{style_str}'")
 
         extra_hold = post_pause + 0.45
@@ -136,32 +117,11 @@ def assemble_final_movie(
         vf_chain = ",".join(vf_filters)
 
         if add_ambience:
-            sfx_gen = _build_sfx_and_beat_filter(sfx_mood, beat_sfx, total_out_dur)
-            filter_complex = (
-                f"{sfx_gen};"
-                f"[0:a]aresample=44100,apad=pad_dur={extra_hold},asplit=2[voice][sc];"
-                "[sfx][sc]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=350[ducked_sfx];"
-                "[voice][ducked_sfx]amix=inputs=2:duration=first:dropout_transition=0[aout]"
-            )
-            cmd = [
-                "ffmpeg", "-y", "-i", raw_clip,
-                "-filter_complex", filter_complex,
-                "-vf", vf_chain,
-                "-map", "0:v", "-map", "[aout]",
-                "-t", str(total_out_dur),
-                "-c:v", "libx264", "-preset", "fast",
-                "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
-                norm_clip,
-            ]
+            sfx_gen = _build_sfx_and_beat_filter(scene.get("sfx_mood", "calm_breeze"), scene.get("beat_sfx", "none"), total_out_dur)
+            filter_complex = f"{sfx_gen};[0:a]aresample=44100,apad=pad_dur={extra_hold},asplit=2[voice][sc];[sfx][sc]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=350[ducked_sfx];[voice][ducked_sfx]amix=inputs=2:duration=first:dropout_transition=0[aout]"
+            cmd = ["ffmpeg", "-y", "-i", raw_clip, "-filter_complex", filter_complex, "-vf", vf_chain, "-map", "0:v", "-map", "[aout]", "-t", str(total_out_dur), "-c:v", "libx264", "-preset", "fast", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", norm_clip]
         else:
-            cmd = [
-                "ffmpeg", "-y", "-i", raw_clip,
-                "-vf", vf_chain,
-                "-t", str(total_out_dur),
-                "-c:v", "libx264", "-preset", "fast",
-                "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
-                norm_clip,
-            ]
+            cmd = ["ffmpeg", "-y", "-i", raw_clip, "-vf", vf_chain, "-t", str(total_out_dur), "-c:v", "libx264", "-preset", "fast", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", norm_clip]
 
         subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
         processed_clips.append(norm_clip)
@@ -178,39 +138,20 @@ def assemble_final_movie(
         inputs = list()
         for clip in processed_clips:
             inputs.extend(["-i", clip])
-
         filter_parts = list()
-        cur_v = "[0:v]"
-        cur_a = "[0:a]"
+        cur_v, cur_a = "[0:v]", "[0:a]"
         cumulative_offset = clip_durations[0] - fade_dur
-
         for i in range(1, len(processed_clips)):
-            next_v = f"[{i}:v]"
-            next_a = f"[{i}:a]"
             out_v = f"[v{i}]" if i < len(processed_clips) - 1 else "[vout]"
             out_a = f"[a{i}]" if i < len(processed_clips) - 1 else "[aout]"
-
-            filter_parts.append(f"{cur_v}{next_v}xfade=transition=fade:duration={fade_dur}:offset={cumulative_offset:.3f}{out_v}")
-            filter_parts.append(f"{cur_a}{next_a}acrossfade=d={fade_dur}:c1=tri:c2=tri{out_a}")
-
-            cur_v = out_v
-            cur_a = out_a
+            filter_parts.append(f"{cur_v}[{i}:v]xfade=transition=fade:duration={fade_dur}:offset={cumulative_offset:.3f}{out_v}")
+            filter_parts.append(f"{cur_a}[{i}:a]acrossfade=d={fade_dur}:c1=tri:c2=tri{out_a}")
+            cur_v, cur_a = out_v, out_a
             cumulative_offset += clip_durations[i] - fade_dur
-
-        xfade_cmd = [
-            "ffmpeg", "-y",
-            *inputs,
-            "-filter_complex", ";".join(filter_parts),
-            "-map", "[vout]", "-map", "[aout]",
-            "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
-            pre_outro_path,
-        ]
-        subprocess.run(xfade_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        subprocess.run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filter_parts), "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", pre_outro_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
         total_vid_dur = sum(clip_durations) - fade_dur * (len(processed_clips) - 1)
 
-    hold_dur = 1.0
-    fade_dur_out = 0.8
+    hold_dur, fade_dur_out = 1.0, 0.8
     fade_start = max(0.5, (total_vid_dur + hold_dur) - fade_dur_out)
-    outro_cmd = [
-        "ffmpeg", "-y", "-i", pre_outro_path,
+    subprocess.run(["ffmpeg", "-y", "-i", pre_outro_path, "-vf", f"tpad=stop_mode=clone:stop_duration={hold_dur},fade=t=out:st={fade_start:.3f}:d={fade_dur_out}", "-af", f"apad=pad_dur={hold_dur},afade=t=out:st={fade_start:.3f}:d={fade_dur_out}", "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", final_video_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    return final_video_path
