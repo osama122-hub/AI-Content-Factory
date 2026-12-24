@@ -1,69 +1,93 @@
 import json
 import os
+import random
 import shutil
 import tempfile
 import streamlit as st
 
-from script_engine import generate_production_script
+from script_engine import generate_production_script, CONTENT_BLUEPRINTS
 from voice_engine import generate_scene_voices
-from video_motion_engine import generate_scene_videos
+from video_motion_engine import generate_cast_sheets, generate_scene_videos, render_single_scene_clip
 from assembly_engine import assemble_final_movie
 
 st.set_page_config(page_title="AI Studio Content Factory", page_icon="🎬", layout="wide")
-st.title("🎬 AI Studio Content Factory — Real-Time Studio")
-st.caption("Enter an idea — watch the AI Director write the script, synthesize voices, and stream each moving scene live in real time.")
+st.title("🎬 AI Studio Content Factory")
+st.caption("Create Brand Commercials, AI Short Films, 3D/2D Cartoons, Anime, and Explainers in English, Urdu, or Hindi — from one short idea.")
 
 with st.sidebar:
-    st.header("⚙️ Studio Settings")
-    default_key = ""
-    default_img_key = ""
+    st.header("🔑 API & Compute Keys")
+    default_gemini = ""
+    default_groq = ""
+    default_img = ""
     try:
-        default_key = st.secrets.get("GEMINI_API_KEY", "")
-        default_img_key = st.secrets.get("IMAGE_API_KEY", "")
+        default_gemini = st.secrets.get("GEMINI_API_KEY", "")
+        default_groq = st.secrets.get("GROQ_API_KEY", "")
+        default_img = st.secrets.get("IMAGE_API_KEY", "")
     except Exception:
-        default_key = os.environ.get("GEMINI_API_KEY", "")
-        default_img_key = os.environ.get("IMAGE_API_KEY", "")
+        default_gemini = os.environ.get("GEMINI_API_KEY", "")
+        default_groq = os.environ.get("GROQ_API_KEY", "")
+        default_img = os.environ.get("IMAGE_API_KEY", "")
 
-    api_key = st.text_input("Google AI Studio API Key (Free)", value=default_key, type="password")
-    image_api_key = st.text_input(
-        "Free Image API Key (Hugging Face hf_... or Pollinations)",
-        value=default_img_key,
-        type="password",
-        help="Paste a clean hf_... token (no quotes) with Inference Providers enabled.",
-    )
+    api_key = st.text_input("Google AI Studio Key (Free)", value=default_gemini, type="password")
+    groq_api_key = st.text_input("Backup: Groq API Key (Optional Free)", value=default_groq, type="password")
+    image_api_key = st.text_input("Free Image Key (Pollinations sk_... or HF hf_...)", value=default_img, type="password")
+    colab_gpu_url = st.text_input("Optional: Colab T4 GPU URL", placeholder="https://xxxx.trycloudflare.com", help="Leave empty to run 100% standalone on cloud CPU, or paste Colab URL for SVD + IP-Adapter GPU diffusion.")
 
-    style = st.selectbox(
-        "Visual & Genre Style",
+    st.divider()
+    st.header("🎨 Format & Genre")
+    content_type = st.selectbox("Content Format", tuple(CONTENT_BLUEPRINTS.keys()))
+    visual_style = st.selectbox(
+        "Visual Art Style",
         (
             "Vibrant 3D Pixar-style animation",
             "Hollywood blockbuster live-action cinematic",
-            "Bollywood dramatic colorful cinema",
-            "High-energy Foodpanda-style action comedy commercial",
+            "High-energy commercial product cinematography",
             "Modern 2D Anime action style",
-            "Sleek corporate & tech brand explainer",
+            "Classic 2D Saturday-morning cartoon illustration",
+            "Bollywood dramatic colorful cinema",
+            "Sleek futuristic 3D tech motion design",
         ),
     )
-    aspect_ratio = st.selectbox("Format / Aspect Ratio", ("16:9", "9:16", "1:1"))
-    num_scenes = st.slider("Number of Scenes", min_value=3, max_value=8, value=4)
-    voice_accent = st.selectbox("Voice Accent Profile", ("Global (Multilingual)", "South Asian / Desi English", "British Cinematic"))
+    language = st.selectbox("Language", ("English", "Urdu", "Hindi"))
+    voice_accent = st.selectbox("English Accent", ("Global (Multilingual)", "South Asian / Desi English", "British Cinematic"))
+    aspect_ratio = st.selectbox("Aspect Ratio", ("16:9", "9:16", "1:1"))
+    num_scenes = st.slider("Number of Shots", min_value=4, max_value=8, value=5)
 
     st.divider()
-    st.subheader("🚀 Post-Production")
     burn_subtitles = st.checkbox("Burn Cinema Subtitles", value=True)
-    add_ambience = st.checkbox("Add Warm Ambient Soundbed", value=True)
+    add_ambience = st.checkbox("Add Reactive SFX & Audio Ducking", value=True)
+
+# --- Idea Prompt Box + Quick Preset Ideas ---
+preset_col1, preset_col2, preset_col3 = st.columns(3)
+with preset_col1:
+    if st.button("🍔 Brand Ad Preset", use_container_width=True):
+        st.session_state["preset_idea"] = "A young rider in Islamabad races through rainy evening traffic on a glowing neon bike to deliver a steaming hot spicy smash burger right on time."
+with preset_col2:
+    if st.button("⛵ Short Film Preset", use_container_width=True):
+        st.session_state["preset_idea"] = "On a stormy midnight coast, an aging lighthouse keeper named Thomas climbs the spiral stairs to tend the brass lantern, while rescue volunteer Clara brings warm soup—until a crimson flare pierces the fog."
+with preset_col3:
+    if st.button("🦸 3D Cartoon Preset", use_container_width=True):
+        st.session_state["preset_idea"] = "A tiny clumsy robot chef in a futuristic kitchen accidentally invents a floating glowing cupcake that makes everyone who eats it bounce like a rubber ball."
 
 idea = st.text_area(
-    "💡 What do you want to create today?",
-    placeholder="Example: A delivery rider in Islamabad races through traffic to deliver a hot pizza before the countdown hits zero.",
-    height=110,
+    "💡 Enter your concept, brand brief, or story idea:",
+    value=st.session_state.get("preset_idea", ""),
+    placeholder="Describe any brand video, short film, cartoon, or explainer in 1-3 sentences...",
+    height=105,
 )
 
-if st.button("🎬 Generate & Stream Live", type="primary"):
-    if not api_key.strip():
-        st.error("Please enter your free Google AI Studio Gemini API Key in the sidebar.")
+btn_col1, btn_col2 = st.columns((1, 1))
+with btn_col1:
+    prep_btn = st.button("1️⃣ Generate Script, Voices & Cast Sheet", use_container_width=True)
+with btn_col2:
+    full_btn = st.button("🎬 One-Click Full Auto Production", type="primary", use_container_width=True)
+
+def _run_stage_1_and_2():
+    if not api_key.strip() and not groq_api_key.strip():
+        st.error("Please enter your free Google AI Studio Key (or Groq Key) in the sidebar.")
         st.stop()
     if not idea.strip():
-        st.warning("Please enter a short story, movie, or ad idea first.")
+        st.warning("Please enter an idea or click one of the presets above.")
         st.stop()
 
     if "work_dir" in st.session_state and os.path.exists(st.session_state["work_dir"]):
@@ -72,167 +96,118 @@ if st.button("🎬 Generate & Stream Live", type="primary"):
     work_dir = tempfile.mkdtemp(prefix="ai_factory_")
     st.session_state["work_dir"] = work_dir
 
-    progress_bar = st.progress(0, text="Initializing Real-Time Studio...")
-    status_box = st.status("🏭 Live Production Pipeline Active...", expanded=True)
-
-    # Live containers that update in real time as each asset finishes
-    live_script_area = st.container()
-    live_grid_header = st.empty()
-    live_cols = st.columns(2)
-    live_slots = list()
-
-    try:
-        # 1. Real-Time Script Generation
-        status_box.write("🧠 **Stage 1/4:** AI Director writing live screenplay & cast bible...")
-        progress_bar.progress(10, text="Stage 1/4: Writing screenplay...")
+    with st.status("🧠 Stage 1 & 2: Directing Script, Voices & Locking Cast Identity...", expanded=True) as st_box:
+        st_box.write("📝 Writing multi-shot screenplay & locking character bible...")
         script_data = generate_production_script(
             idea=idea.strip(),
-            style=style,
+            style=visual_style,
+            content_type=content_type,
+            language=language,
             aspect_ratio=aspect_ratio,
             num_scenes=num_scenes,
             api_key=api_key.strip(),
+            groq_api_key=groq_api_key.strip(),
         )
-        status_box.write(f"✅ Screenplay ready: **{script_data.get('title', 'Untitled Production')}**")
+        st_box.write(f"✅ Script generated via **{script_data.get('script_engine_used', 'AI Director')}**: *{script_data.get('title', 'Untitled')}*")
 
-        with live_script_area:
-            st.subheader(f"📜 Live Production Board: {script_data.get('title', 'Untitled')}")
-            st.caption(f"**Style Lock:** {script_data.get('global_style_constant') or script_data.get('style_bible', '')}")
-
-        scenes_list = list(script_data.get("scenes") or ())
-        live_grid_header.subheader("🎥 Real-Time Scene Monitor (Streaming Live as Rendered)")
-        for i, sc in enumerate(scenes_list):
-            with live_cols[i % 2]:
-                slot = st.empty()
-                with slot.container(border=True):
-                    st.markdown(f"**Scene {sc['scene_number']}** — `{sc.get('active_speaker', 'Narrator')}`")
-                    st.caption(f"⏳ Queued: *{sc.get('dialogue', '')}*")
-                live_slots.append(slot)
-
-        # 2. Real-Time Voice Synthesis
-        status_box.write("🎙️ **Stage 2/4:** Generating neural voices & locking durations...")
-        progress_bar.progress(25, text="Stage 2/4: Synthesizing voices...")
+        st_box.write("🎙️ Synthesizing character-locked neural voices...")
         script_data = generate_scene_voices(
             script_data=script_data,
             output_dir=work_dir,
             voice_accent=voice_accent,
         )
-        for i, sc in enumerate(script_data.get("scenes", ())):
-            with live_slots[i].container(border=True):
-                st.markdown(f"**Scene {sc['scene_number']}** — `{sc.get('active_speaker', 'Narrator')}` ({sc.get('duration', 0):.1f}s)")
-                st.write(f"*{sc.get('dialogue', '')}*")
-                if os.path.exists(sc.get("audio_path", "")):
-                    st.audio(sc["audio_path"])
-                st.caption("🎨 Rendering visuals & 3D depth motion...")
 
-        # 3. Real-Time Scene-by-Scene Visual & Motion Rendering
-        status_box.write("🎥 **Stage 3/4:** Generating scene images & streaming motion clips live...")
-
-        def on_scene_progress(idx, total, msg):
-            pct = 30 + int(((idx + 1) / max(1, total)) * 50)
-            progress_bar.progress(pct, text=f"Stage 3/4: {msg}")
-            status_box.write(f"🎞️ {msg}")
-            # Stream any already-completed previous scenes into their live cards immediately
-            for done_i in range(idx):
-                done_sc = script_data["scenes"][done_i]
-                clip = done_sc.get("video_clip_path", "")
-                if clip and os.path.exists(clip):
-                    with live_slots[done_i].container(border=True):
-                        st.markdown(f"**Scene {done_sc['scene_number']}** — `{done_sc.get('active_speaker', 'Narrator')}` ✅")
-                        st.write(f"*{done_sc.get('dialogue', '')}*")
-                        st.video(clip)
-
-        script_data = generate_scene_videos(
+        st_box.write("🎭 Generating Master Character Reference Sheet...")
+        script_data = generate_cast_sheets(
             script_data=script_data,
             output_dir=work_dir,
             api_key=api_key.strip(),
             image_api_key=image_api_key.strip().strip("'\""),
-            progress_callback=on_scene_progress,
+            colab_gpu_url=colab_gpu_url.strip(),
         )
+        st_box.update(label="✅ Script, Voices & Cast Ready!", state="complete", expanded=False)
 
-        # Update final scene card immediately upon completion
-        for i, done_sc in enumerate(script_data.get("scenes", ())):
+    st.session_state["script_data"] = script_data
+    st.session_state.pop("final_mp4", None)
+
+def _run_stage_3_and_4():
+    script_data = st.session_state["script_data"]
+    work_dir = st.session_state["work_dir"]
+    scenes = list(script_data.get("scenes") or ())
+
+    progress_bar = st.progress(0, text="Starting Stage 3: Visual & Motion Production...")
+    live_header = st.subheader("🎥 Real-Time Scene Monitor (Streaming Live)")
+    cols = st.columns(2)
+    slots = list()
+    for i, sc in enumerate(scenes):
+        with cols[i % 2]:
+            slot = st.empty()
+            with slot.container(border=True):
+                st.markdown(f"**Shot {sc['scene_number']}** — `{sc.get('active_speaker', 'Narrator')}`")
+                st.caption(f"⏳ Rendering: *{sc.get('dialogue', '')}*")
+            slots.append(slot)
+
+    def on_progress(idx, total, msg):
+        pct = int(((idx + 1) / max(1, total)) * 80)
+        progress_bar.progress(pct, text=msg)
+        for done_i in range(idx):
+            done_sc = script_data["scenes"][done_i]
             clip = done_sc.get("video_clip_path", "")
             if clip and os.path.exists(clip):
-                with live_slots[i].container(border=True):
-                    st.markdown(f"**Scene {done_sc['scene_number']}** — `{done_sc.get('active_speaker', 'Narrator')}` ✅")
+                with slots[done_i].container(border=True):
+                    st.markdown(f"**Shot {done_sc['scene_number']}** — `{done_sc.get('active_speaker', 'Narrator')}` ✅")
                     st.write(f"*{done_sc.get('dialogue', '')}*")
                     st.video(clip)
 
-        # 4. Final Master Assembly
-        status_box.write("✂️ **Stage 4/4:** Applying cinema color grade, subtitles & sound mix...")
-        progress_bar.progress(88, text="Stage 4/4: Assembling final master film...")
-        final_mp4 = assemble_final_movie(
-            script_data=script_data,
-            output_dir=work_dir,
-            burn_subtitles=burn_subtitles,
-            add_ambience=add_ambience,
-        )
+    script_data = generate_scene_videos(
+        script_data=script_data,
+        output_dir=work_dir,
+        colab_gpu_url=colab_gpu_url.strip(),
+        api_key=api_key.strip(),
+        image_api_key=image_api_key.strip().strip("'\""),
+        progress_callback=on_progress,
+    )
 
-        progress_bar.progress(100, text="🎉 Live Production Complete!")
-        status_box.update(label="✅ Live Production Complete!", state="complete", expanded=False)
-        st.session_state["final_mp4"] = final_mp4
-        st.session_state["script_data"] = script_data
+    for i, done_sc in enumerate(script_data.get("scenes", ())):
+        clip = done_sc.get("video_clip_path", "")
+        if clip and os.path.exists(clip):
+            with slots[i].container(border=True):
+                st.markdown(f"**Shot {done_sc['scene_number']}** — `{done_sc.get('active_speaker', 'Narrator')}` ✅")
+                st.write(f"*{done_sc.get('dialogue', '')}*")
+                st.video(clip)
 
+    progress_bar.progress(90, text="✂️ Stage 4/4: Assembling master cinema cut, audio ducking & transitions...")
+    final_mp4 = assemble_final_movie(
+        script_data=script_data,
+        output_dir=work_dir,
+        burn_subtitles=burn_subtitles,
+        add_ambience=add_ambience,
+    )
+    progress_bar.progress(100, text="🎉 Production Complete!")
+    st.session_state["script_data"] = script_data
+    st.session_state["final_mp4"] = final_mp4
+
+if prep_btn:
+    try:
+        _run_stage_1_and_2()
     except Exception as e:
-        status_box.update(label="❌ Production Error", state="error")
+        st.error(f"Error: {e}")
+
+if full_btn:
+    try:
+        _run_stage_1_and_2()
+        _run_stage_3_and_4()
+    except Exception as e:
         st.error(f"Pipeline halted: {e}")
 
-if "final_mp4" in st.session_state and os.path.exists(st.session_state["final_mp4"]):
+# --- Display Cast Sheet & Storyboard Approval Board ---
+if "script_data" in st.session_state:
     script_data = st.session_state["script_data"]
-    final_mp4 = st.session_state["final_mp4"]
     st.divider()
-    st.subheader(f"🍿 Master Final Cut: {script_data.get('title', 'Finished Production')}")
+    st.subheader(f"📜 Production Manifest: {script_data.get('title', 'Untitled')}")
+    st.caption(f"**Format:** {script_data.get('content_type', '')} | **Language:** {script_data.get('language', 'English')} | **Style Lock:** {script_data.get('style_prefix', '')}")
 
-    vid_col, info_col = st.columns((3, 2))
-    with vid_col:
-        st.video(final_mp4)
-        with open(final_mp4, "rb") as f:
-            st.download_button(
-                "⬇️ Download Master MP4 Video",
-                data=f,
-                file_name=f"{script_data.get('title', 'ai_movie').replace(' ', '_').lower()}.mp4",
-                mime="video/mp4",
-                type="primary",
-                use_container_width=True,
-            )
-
-    with info_col:
-        st.markdown("**Cast / Characters:**")
-        for char_name, char_desc in script_data.get("characters", {}).items():
-            st.markdown(f"- **{char_name}:** {char_desc}")
-        st.download_button(
-            "📄 Download Production Script (JSON)",
-            data=json.dumps(script_data, indent=2),
-            file_name="production_script.json",
-            mime="application/json",
-            use_container_width=True,
-        )
-
-    st.subheader("🎞️ Scene-by-Scene Manifest & 1-Click Regenerate")
-    for idx, scene in enumerate(script_data.get("scenes", ())):
-        with st.expander(
-            f"Scene {scene['scene_number']} — {scene.get('active_speaker', 'Narrator')} ({scene.get('duration', 0):.1f}s) | {scene.get('render_mode', '')}"
-        ):
-            st.write(f"**Dialogue:** \"{scene.get('dialogue', '')}\"")
-            st.write(f"**Action & Lighting Lock:** `{scene.get('action_verb', '')}` | Cue: `{scene.get('required_color_cue', 'none')}`")
-            if os.path.exists(scene.get("video_clip_path", "")):
-                st.video(scene["video_clip_path"])
-
-            if st.button(f"🔄 Regenerate Scene {scene['scene_number']} & Re-Export Master", key=f"regen_{scene['scene_number']}"):
-                with st.spinner(f"Re-rendering Scene {scene['scene_number']} with new seed & rebuilding master cut..."):
-                    new_seed = random.randint(10000, 99999)
-                    render_single_scene_clip(
-                        script_data=script_data,
-                        scene=scene,
-                        output_dir=st.session_state["work_dir"],
-                        base_seed=new_seed,
-                        api_key=api_key.strip(),
-                        image_api_key=image_api_key.strip().strip("'\""),
-                    )
-                    st.session_state["final_mp4"] = assemble_final_movie(
-                        script_data=script_data,
-                        output_dir=st.session_state["work_dir"],
-                        burn_subtitles=burn_subtitles,
-                        add_ambience=add_ambience,
-                    )
-                    st.rerun()
+    cast_images = script_data.get("cast_images") or {}
+    if cast_images:
+        st.markdown("### 🎭 Locked Character Cast Sheet")
+        cast_cols = st.columns(max(1, len(cast_images)))
