@@ -197,3 +197,34 @@ def _run_stage_3_and_4():
     for i, done_sc in enumerate(script_data.get("scenes", ())):
         clip = done_sc.get("video_clip_path", "")
         if clip and os.path.exists(clip):
+            with slots[i].container(border=True):
+                st.markdown(f"**Shot {done_sc['scene_number']}** — `{done_sc.get('active_speaker', 'Narrator')}` ✅")
+                st.write(f"*{done_sc.get('dialogue', '')}*")
+                st.video(clip)
+
+    progress_bar.progress(90, text="✂️ Stage 4/4: Stitching master MP4, subtitles & sound design...")
+    final_mp4 = assemble_final_movie(
+        script_data=script_data,
+        output_dir=work_dir,
+        burn_subtitles=burn_subtitles,
+        add_ambience=add_ambience,
+    )
+    progress_bar.progress(100, text="🎉 Master Film Exported!")
+    st.session_state["script_data"] = script_data
+    st.session_state["final_mp4"] = final_mp4
+    st.rerun()
+
+if prep_btn:
+    try:
+        _run_stage_1_and_2()
+        st.rerun()
+    except Exception as e:
+        st.error(f"Error: {e}")
+
+if full_btn:
+    try:
+        _run_stage_1_and_2()
+        _run_stage_3_and_4()
+    except Exception as e:
+        st.error(f"Pipeline halted: {e}")
+
