@@ -10,16 +10,18 @@ def _format_srt_timestamp(seconds: float) -> str:
     millis = int(round((seconds - int(seconds)) * 1000))
     return f"{hrs:02d}:{mins:02d}:{secs:02d},{millis:03d}"
 
-def _clean_cinema_caption(dialogue: str, max_chars_per_line: int = 34) -> str:
+def _clean_cinema_caption(dialogue: str, max_chars_per_line: int = 32) -> str:
     cleaned = re.sub(r"^\[[^\]]+\]\s*", "", dialogue.strip())
     cleaned = re.sub(r"^[A-Za-z0-9_ ]{2,18}:\s*", "", cleaned)
     wrapped = textwrap.fill(cleaned, width=max_chars_per_line)
     lines = wrapped.splitlines()
     if len(lines) > 2:
-        first_line = next(iter(lines))
-        rest = " ".join(lines[1:])
-        lines = [first_line, rest]
-    return "\n".join(lines)
+        half = len(cleaned) // 2
+        split_idx = cleaned.rfind(" ", 0, half + 8)
+        if split_idx == -1:
+            split_idx = half
+        lines = [cleaned[:split_idx].strip(), cleaned[split_idx:].strip()]
+    return "\n".join(lines[:2])
 
 def _create_scene_srt(scene: dict, srt_path: str, is_vertical: bool = False) -> bool:
     dialogue = scene.get("dialogue", "").strip()
@@ -30,7 +32,7 @@ def _create_scene_srt(scene: dict, srt_path: str, is_vertical: bool = False) -> 
             f.write("")
         return False
 
-    wrap_width = 28 if is_vertical else 42
+    wrap_width = 26 if is_vertical else 38
     caption = _clean_cinema_caption(dialogue, max_chars_per_line=wrap_width)
     start_ts = _format_srt_timestamp(0.10)
     end_ts = _format_srt_timestamp(max(0.4, duration - 0.25))
@@ -61,6 +63,8 @@ def _build_sfx_and_beat_filter(sfx_mood: str, beat_sfx: str, duration: float) ->
         base_sfx = f"anoisesrc=color=white:amplitude=0.06:r=44100:d={duration},highpass=f=1400,tremolo=f=7.5:d=0.85[base_sfx]"
     elif mood == "footsteps_stairs":
         base_sfx = f"anoisesrc=color=brown:amplitude=0.16:r=44100:d={duration},bandpass=f=220:w=140,tremolo=f=2.1:d=0.85[base_sfx]"
+    elif mood == "city_traffic":
+        base_sfx = f"anoisesrc=color=brown:amplitude=0.15:r=44100:d={duration},lowpass=f=260[base_sfx]"
     elif mood == "suspense_drone":
         base_sfx = f"sine=frequency=55:sample_rate=44100:duration={duration},volume=0.09,lowpass=f=180[base_sfx]"
     else:
@@ -74,6 +78,8 @@ def _build_sfx_and_beat_filter(sfx_mood: str, beat_sfx: str, duration: float) ->
         one_shot = f"sine=frequency=290:sample_rate=44100:duration={duration},volume=0.14,bandpass=f=340:w=120,afade=t=out:st=0.1:d=0.8[beat]"
     elif beat == "flare_whoosh":
         one_shot = f"anoisesrc=color=white:amplitude=0.25:r=44100:d={duration},bandpass=f=900:w=500,afade=t=out:st=0.05:d=0.9[beat]"
+    elif beat == "heartbeat_thump":
+        one_shot = f"sine=frequency=65:sample_rate=44100:duration={duration},volume=0.28,tremolo=f=1.6:d=0.95[beat]"
     else:
         return base_sfx.replace("[base_sfx]", "[sfx]")
 
@@ -91,6 +97,7 @@ def assemble_final_movie(
         raise ValueError("No scenes found in script_data to assemble.")
 
     is_vertical = script_data.get("aspect_ratio", "16:9") == "9:16"
+    language = script_data.get("language", "English")
     color_grade = script_data.get("color_grade", "teal_amber_cinema")
     grade_filter = _get_color_grade_filter(color_grade)
     processed_clips = list()
@@ -100,14 +107,15 @@ def assemble_final_movie(
         scene_num = scene["scene_number"]
         raw_clip = scene["video_clip_path"]
         duration = float(scene.get("duration", 3.0))
-        post_pause = float(scene.get("post_pause", 0.45))
+        post_pause = float(scene.get("post_pause", 0.35))
         sfx_mood = scene.get("sfx_mood", "calm_breeze")
         beat_sfx = scene.get("beat_sfx", "none")
         norm_clip = os.path.join(output_dir, f"norm_{scene_num:02d}.mp4")
 
         vf_filters = ["fps=24", grade_filter, "format=yuv420p"]
 
-        if burn_subtitles:
+        # Skip FFmpeg Latin subtitle burn for Urdu/Hindi unless custom font is loaded, or burn clean English captions
+        if burn_subtitles and language == "English":
             srt_path = os.path.join(output_dir, f"sub_{scene_num:02d}.srt")
             has_subs = _create_scene_srt(scene, srt_path, is_vertical=is_vertical)
             if has_subs:
@@ -206,12 +214,3 @@ def assemble_final_movie(
     fade_start = max(0.5, (total_vid_dur + hold_dur) - fade_dur_out)
     outro_cmd = [
         "ffmpeg", "-y", "-i", pre_outro_path,
-        "-vf", f"tpad=stop_mode=clone:stop_duration={hold_dur},fade=t=out:st={fade_start:.3f}:d={fade_dur_out}",
-        "-af", f"apad=pad_dur={hold_dur},afade=t=out:st={fade_start:.3f}:d={fade_dur_out}",
-        "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
-        final_video_path,
-    ]
-    subprocess.run(outro_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-
-    return final_video_path
