@@ -228,3 +228,51 @@ if full_btn:
     except Exception as e:
         st.error(f"Pipeline halted: {e}")
 
+if "script_data" in st.session_state:
+    script_data = st.session_state["script_data"]
+    st.divider()
+    st.subheader(f"📜 Expanded Screenplay & Cast: {script_data.get('title', 'Untitled')}")
+    if script_data.get("synopsis"):
+        st.info(script_data["synopsis"])
+
+    cast_images = script_data.get("cast_images") or {}
+    if cast_images:
+        st.markdown("### 🎭 Locked Character Cast Sheet")
+        cast_cols = st.columns(max(1, len(cast_images)))
+        for idx, (c_name, c_path) in enumerate(cast_images.items()):
+            with cast_cols[idx]:
+                if os.path.exists(c_path):
+                    st.image(c_path, caption=f"{c_name}: {script_data.get('characters', {}).get(c_name, '')}", use_container_width=True)
+
+    if "final_mp4" not in st.session_state:
+        if st.button("2️⃣ Approve Expanded Script & Render Full Video", type="primary"):
+            try:
+                _run_stage_3_and_4()
+            except Exception as e:
+                st.error(f"Render error: {e}")
+
+    st.subheader("🎞️ Shot-by-Shot Storyboard & 1-Click Re-Roll")
+    for scene in script_data.get("scenes", ()):
+        with st.expander(f"Shot {scene['scene_number']} — {scene.get('active_speaker', 'Narrator')} ({scene.get('duration', 0):.1f}s)"):
+            st.write(f"**Dialogue:** \"{scene.get('dialogue', '')}\"")
+            st.write(f"**Visual Action:** `{scene.get('action_verb', '')}`")
+            if os.path.exists(scene.get("video_clip_path", "")):
+                st.video(scene["video_clip_path"])
+            if st.button(f"🔄 Re-Roll Shot {scene['scene_number']} & Update Master", key=f"reroll_{scene['scene_number']}"):
+                with st.spinner(f"Re-rendering Shot {scene['scene_number']}..."):
+                    render_single_scene_clip(
+                        script_data=script_data,
+                        scene=scene,
+                        output_dir=st.session_state["work_dir"],
+                        base_seed=random.randint(10000, 89999),
+                        api_key=api_key.strip(),
+                        image_api_key=image_api_key.strip().strip("'\""),
+                        colab_gpu_url=colab_gpu_url.strip(),
+                    )
+                    st.session_state["final_mp4"] = assemble_final_movie(
+                        script_data=script_data,
+                        output_dir=st.session_state["work_dir"],
+                        burn_subtitles=burn_subtitles,
+                        add_ambience=add_ambience,
+                    )
+                    st.rerun()
