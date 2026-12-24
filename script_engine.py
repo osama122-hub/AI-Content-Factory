@@ -140,17 +140,23 @@ Return ONLY valid JSON:
         if progress_callback:
             progress_callback(f"Writing Chapter {ch_idx + 1}/{chapters} screenplay...")
 
-        ch_sys = f"""
+         ch_sys = f"""
 You are writing Chapter {ch_idx + 1} of {chapters} for "{bible.get('title', 'Story')}" ({content_type}, {language}).
-Characters: {json.dumps(bible.get('characters', {}))}
+Cast List: {json.dumps(bible.get('characters', {}))}
 Write {scenes_per_chapter} rich, sequential scenes (12-20 words of spoken dialogue per scene in {language}; visual prompts in English).
+
+CRITICAL CHARACTER-FIRST RULE:
+- Every single scene MUST feature at least one named character from the Cast List ('on_screen_subject') visibly acting in the scene—NEVER generate empty rooms, empty landscapes, or objects without characters.
+- Even when 'active_speaker' is "Narrator", set 'on_screen_subject' to the lead character performing the physical action in that beat.
+- Use "DIALOGUE_ACTING" when a character speaks directly, and "CHARACTER_ACTION" when a character is moving, climbing, cooking, riding, or reacting.
+
 Return ONLY valid JSON:
 {{
   "scenes": [
     {{
-      "shot_mode": "EVENT_ENVIRONMENT | DIALOGUE_ACTING",
+      "shot_mode": "CHARACTER_ACTION | DIALOGUE_ACTING",
       "active_speaker": "Narrator or CharacterName",
-      "on_screen_subject": "CharacterName or EventSubject",
+      "on_screen_subject": "Exact CharacterName from Cast List",
       "location_setting": "Specific unique location",
       "setting_type": "INDOOR_INTERIOR | OUTDOOR_EXTERIOR",
       "required_color_cue": "crimson_red_sky | warm_amber_glow | none",
@@ -161,10 +167,13 @@ Return ONLY valid JSON:
       "beat_sfx": "thunderclap | ship_horn | flare_whoosh | none",
       "environment_fx": "storm_rain | fire_embers | none",
       "dialogue": "Expressive spoken line in {language}.",
-      "action_verb": "Detailed physical action, setting, and facial emotion in English"
+      "action_verb": "Exact physical action the character is doing right now + facial emotion in English"
     }}
   ]
 }}
+"""
+
+
 """
         ch_data, _ = _call_free_llm(ch_sys, f"Chapter {ch_idx + 1} Outline: {outlines[ch_idx]}", g_key, q_key)
         for sc in list(ch_data.get("scenes") or ()):
