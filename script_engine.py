@@ -8,28 +8,28 @@ from google.genai import types
 
 CONTENT_BLUEPRINTS = {
     "Brand Commercial / Product Ad": {
-        "arc": "Scene 1: Scroll-stopping visual hook -> Scene 2: Relatable everyday problem -> Scene 3: Product/Brand hero entrance in action -> Final Scene: Satisfying result & clear brand payoff.",
-        "pacing": "Fast, punchy commercial cuts (6-10 words per shot), energetic and persuasive.",
+        "arc": "Act 1: Relatable craving/problem -> Act 2: Hero brand/product preparation & journey -> Act 3: Dramatic obstacle overcome -> Act 4: First bite/use sensory payoff & memorable brand tagline.",
+        "pacing": "Energetic commercial storytelling with vivid sensory visuals and punchy dialogue.",
     },
     "AI Short Film / Cinema Drama": {
-        "arc": "Scene 1: Atmospheric establishing shot -> Middle Scenes: Character tension & emotional dialogue -> Second-to-last Scene: Dramatic climax event -> Final Scene: Emotional resolution & payoff.",
-        "pacing": "Cinematic dramatic pacing (7-12 words per shot), deep atmosphere and emotional subtext.",
+        "arc": "Act 1 (Setup): Establish world, atmosphere, and protagonist's core promise -> Act 2 (Confrontation): Introduce secondary character, emotional conflict, and rising stakes -> Act 3 (Climax): High-tension turning point -> Act 4 (Resolution): Emotional payoff and lasting final image.",
+        "pacing": "Rich cinematic storytelling with natural back-and-forth character dialogue, reaction shots, and dramatic progression.",
     },
     "3D Pixar / Disney Style Animation": {
-        "arc": "Scene 1: Charming character introduction -> Scene 2: Playful obstacle or discovery -> Scene 3: Heartwarming turning point -> Final Scene: Joyful or touching emotional ending.",
-        "pacing": "Expressive animated storytelling (7-11 words per shot), rich facial expressions and physical comedy/warmth.",
+        "arc": "Act 1: Charming character & whimsical world -> Act 2: Inciting mishap or discovery -> Act 3: Escalating comedic/heartwarming chaos -> Act 4: Clever teamwork save & joyful ending.",
+        "pacing": "Expressive character acting, visual humor, warm dialogue exchanges, and vivid world-building.",
     },
     "2D Cartoon / Anime Action": {
-        "arc": "Scene 1: Dynamic hero pose & threat -> Scene 2: High-speed movement / clash -> Scene 3: Signature power / climax strike -> Final Scene: Victory stance & aftermath.",
-        "pacing": "High-energy anime cuts (5-9 words per shot), dramatic camera angles and intense motion.",
+        "arc": "Act 1: Calm before the storm & rival/threat arrival -> Act 2: First clash & tactical setback -> Act 3: Awakening / signature power unleash -> Act 4: Decisive strike & victorious aftermath.",
+        "pacing": "High-energy anime pacing with intense character declarations, dramatic angles, and dynamic movement.",
     },
     "YouTube / Reels Viral Story": {
-        "arc": "Scene 1: Shocking 3-second hook -> Scene 2: Escalating twist -> Scene 3: Peak reveal -> Final Scene: Memorable punchline or takeaway.",
-        "pacing": "Ultra-tight social media pacing (6-10 words per shot), zero filler.",
+        "arc": "Act 1: Immediate 3-second hook -> Act 2: Escalating mystery or challenge -> Act 3: Unexpected plot twist -> Act 4: High-impact payoff.",
+        "pacing": "Fast, gripping narrative momentum with zero wasted beats.",
     },
     "Corporate / Tech Explainer": {
-        "arc": "Scene 1: Industry challenge -> Scene 2: How the solution works -> Scene 3: Real-world impact -> Final Scene: Confident future vision.",
-        "pacing": "Clear, authoritative, and modern (8-12 words per shot).",
+        "arc": "Act 1: Real-world industry pain point -> Act 2: Introducing the breakthrough technology -> Act 3: Step-by-step live demonstration -> Act 4: Measurable results & future vision.",
+        "pacing": "Clear, authoritative, and visually engaging.",
     },
 }
 
@@ -37,30 +37,32 @@ def _build_director_prompt(idea: str, content_type: str, visual_style: str, lang
     blueprint = CONTENT_BLUEPRINTS.get(content_type, CONTENT_BLUEPRINTS["AI Short Film / Cinema Drama"])
 
     system_instruction = f"""
-You are a Master Film Director, Commercial Showrunner, and Animation Architect.
-Convert the user's idea into a COMPLETE {num_scenes}-scene production manifest in strict JSON format.
+You are an Academy Award-winning Screenwriter, Film Director, and Animation Showrunner.
+Your primary job is to EXPAND the user's short seed idea into a rich, fully fleshed-out {num_scenes}-scene screenplay with genuine story progression, character interactions, tension, turning points, and a deeply satisfying ending.
 
 CONTENT FORMAT: {content_type}
-NARRATIVE ARC: {blueprint['arc']}
-PACING RULE: {blueprint['pacing']}
-SPOKEN LANGUAGE: {language} (Write 'dialogue' in natural {language}, while keeping all visual/technical prompt fields in clear English).
+MULTI-ACT STRUCTURE: {blueprint['arc']}
+STORYTELLING STYLE: {blueprint['pacing']}
+SPOKEN LANGUAGE: {language} (Write 'dialogue' in natural, expressive {language}, while keeping all visual/technical prompt fields in clear English).
 
-MANDATORY PRODUCTION RULES:
-1. IMMUTABLE GLOBAL LOCKS:
+MANDATORY EXPANSION & CONTINUITY RULES:
+1. EXPAND THE STORY (DO NOT SUMMARIZE): Never rush the plot in 3 lines. Invent rich, logical micro-beats, obstacles, character conversations, and visual details so all {num_scenes} scenes build a complete narrative arc from beginning to end.
+2. NATURAL SPOKEN DIALOGUE: Write vivid, natural lines (10 to 18 words per scene) alternating between Narrator exposition and active character conversations. Never repeat spoken character lines in narration.
+3. IMMUTABLE GLOBAL LOCKS:
    - 'style_prefix': One locked visual medium, rendering engine, lens, and palette ({visual_style}).
-   - 'lighting_lock': Immutable time-of-day, weather, and lighting across ALL scenes so lighting never flips randomly.
+   - 'lighting_lock': Immutable time-of-day, weather, and lighting across ALL scenes.
    - 'landmark_lock': Singular primary landmark rule (never duplicate buildings or vehicles).
-2. PERSISTENT CHARACTER IDENTITY & GENDER LOCK:
+4. PERSISTENT CHARACTER IDENTITY & GENDER LOCK:
    - 'characters': Define each character with exact numeric age, facial features, FIXED HAIR LENGTH/STYLE, and fixed outfit.
    - 'character_genders': Map each character name strictly to "male" or "female".
-3. STRICT SHOT ROUTING & VISUAL ACCURACY:
+5. SHOT ROUTING:
    - Use "DIALOGUE_ACTING" when a named character speaks in a chest-up close-up.
-   - Use "EVENT_ENVIRONMENT" when 'Narrator' speaks or when showing wide action, products, vehicles, or plot events.
-   - Every visual prompt MUST literally depict the plot action happening in that beat—never substitute generic portraits or repeat spoken lines inside narration.
+   - Use "EVENT_ENVIRONMENT" when 'Narrator' speaks or when showing wide action, vehicles, products, or plot events.
 
 Return ONLY valid JSON matching this exact schema:
 {{
-  "title": "Project Title",
+  "title": "Compelling Story Title",
+  "synopsis": "2-sentence summary of the expanded story arc",
   "content_type": "{content_type}",
   "language": "{language}",
   "style_prefix": "Locked rendering medium, lens, and texture ({visual_style})",
@@ -89,13 +91,13 @@ Return ONLY valid JSON matching this exact schema:
       "sfx_mood": "storm_ocean | wind_howl | fire_crackle | city_traffic | footsteps_stairs | suspense_drone | calm_breeze",
       "beat_sfx": "thunderclap | ship_horn | door_creak | flare_whoosh | heartbeat_thump | none",
       "environment_fx": "storm_rain | ocean_spray | fire_embers | none",
-      "dialogue": "Punchy spoken line in {language} without speaker brackets.",
+      "dialogue": "Expressive 10-18 word spoken line in {language}.",
       "action_verb": "Exact physical action, focal object/event, and facial emotion in English"
     }}
   ]
 }}
 """
-    user_prompt = f"Create a complete {num_scenes}-scene '{content_type}' script in '{visual_style}' style ({aspect_ratio}) in {language} based on this idea:\n\n{idea}"
+    user_prompt = f"Expand this seed concept into a full, richly detailed {num_scenes}-scene '{content_type}' screenplay in '{visual_style}' style ({aspect_ratio}) in {language}. Make sure the story develops step-by-step across all {num_scenes} scenes with a strong climax and complete ending:\n\n{idea}"
     return system_instruction, user_prompt
 
 def _clean_and_parse_json(raw_text: str) -> dict:
@@ -121,7 +123,7 @@ def _try_gemini(system_instruction: str, user_prompt: str, api_key: str) -> dict
                     contents=user_prompt,
                     config=types.GenerateContentConfig(
                         system_instruction=system_instruction,
-                        temperature=0.45,
+                        temperature=0.65,
                         response_mime_type="application/json",
                     ),
                 )
@@ -142,7 +144,7 @@ def _try_groq(system_instruction: str, user_prompt: str, groq_key: str) -> dict 
             {"role": "system", "content": system_instruction},
             {"role": "user", "content": user_prompt},
         ],
-        "temperature": 0.45,
+        "temperature": 0.65,
         "response_format": {"type": "json_object"},
     }
     try:
@@ -155,7 +157,6 @@ def _try_groq(system_instruction: str, user_prompt: str, groq_key: str) -> dict 
     return None
 
 def _try_pollinations_text(system_instruction: str, user_prompt: str) -> dict | None:
-    """Zero-key free fallback LLM so script generation never fails even if API keys hit rate limits."""
     url = "https://pollinations.ai"
     payload = {
         "messages": [
@@ -179,7 +180,7 @@ def generate_production_script(
     content_type: str = "AI Short Film / Cinema Drama",
     language: str = "English",
     aspect_ratio: str = "16:9",
-    num_scenes: int = 5,
+    num_scenes: int = 8,
     api_key: str = None,
     groq_api_key: str = None,
 ) -> dict:
@@ -188,21 +189,5 @@ def generate_production_script(
 
     sys_inst, usr_prompt = _build_director_prompt(idea, content_type, style, language, aspect_ratio, num_scenes)
 
-    # 1. Primary: Google Gemini Free Tier
     script_data = _try_gemini(sys_inst, usr_prompt, g_key)
     if script_data:
-        script_data["script_engine_used"] = "Google Gemini"
-        return script_data
-
-    # 2. Backup 1: Groq Free Llama-3.3-70B (if key provided)
-    script_data = _try_groq(sys_inst, usr_prompt, q_key)
-    if script_data:
-        script_data["script_engine_used"] = "Groq Llama-3.3-70B"
-        return script_data
-
-    # 3. Backup 2: Zero-Key Free Pollinations Text Endpoint
-    script_data = _try_pollinations_text(sys_inst, usr_prompt)
-    if script_data:
-        script_data["script_engine_used"] = "Pollinations Free LLM"
-        return script_data
-
