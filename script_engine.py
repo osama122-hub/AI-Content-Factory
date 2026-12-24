@@ -188,6 +188,23 @@ def generate_production_script(
     q_key = (groq_api_key or os.environ.get("GROQ_API_KEY") or "").strip()
 
     sys_inst, usr_prompt = _build_director_prompt(idea, content_type, style, language, aspect_ratio, num_scenes)
+    script_data = _try_gemini(sys_inst, usr_prompt, g_key)
+    if script_data:
+        script_data["script_engine_used"] = "Google Gemini"
+        return script_data
+
+    script_data = _try_groq(sys_inst, usr_prompt, q_key)
+    if script_data:
+        script_data["script_engine_used"] = "Groq Llama-3.3-70B"
+        return script_data
+
+    script_data = _try_pollinations_text(sys_inst, usr_prompt)
+    if script_data:
+        script_data["script_engine_used"] = "Pollinations Free LLM"
+        return script_data
+
+    raise RuntimeError("All script engines were temporarily unreachable. Please check your Gemini/Groq API key and try again.")
+
 
     script_data = _try_gemini(sys_inst, usr_prompt, g_key)
     if script_data:
