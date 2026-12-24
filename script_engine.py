@@ -204,7 +204,3 @@ def generate_production_script(
         return script_data
 
     raise RuntimeError("All script engines were temporarily unreachable. Please check your Gemini/Groq API key and try again.")
-
-
-    script_data = _try_gemini(sys_inst, usr_prompt, g_key)
-    if script_data:
