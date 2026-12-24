@@ -24,7 +24,6 @@ def _clean_json(raw_text: str) -> dict:
     return json.loads(cleaned)
 
 def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq_key: str = "") -> tuple[dict, str]:
-    # 1. Try Gemini if key provided
     if gemini_key:
         client = genai.Client(api_key=gemini_key)
         for m in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
@@ -39,7 +38,6 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
             except Exception:
                 time.sleep(1)
 
-    # 2. Try Groq if key provided
     if groq_key:
         url = "https://" + "api." + "groq.com" + "/openai/v1/chat/completions"
         try:
@@ -54,7 +52,6 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
         except Exception:
             pass
 
-    # 3. Zero-Sign-In Free Pollinations Text Endpoint (Works with NO API keys at all)
     p_url = "https://" + "text." + "pollinations.ai/"
     for attempt in range(3):
         try:
@@ -84,13 +81,11 @@ def generate_production_script(
     g_key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip().strip("'\"")
     q_key = (groq_api_key or os.environ.get("GROQ_API_KEY") or "").strip().strip("'\"")
 
-    # ~10 scenes per minute (~6 seconds per scene with dialogue + pacing)
     total_scenes = max(5, min(180, int(round(target_minutes * 10))))
     chapters = max(1, math.ceil(total_scenes / 10))
     scenes_per_chapter = math.ceil(total_scenes / chapters)
     arc_desc = CONTENT_BLUEPRINTS.get(content_type, CONTENT_BLUEPRINTS["AI Short Film / Cinema Drama"])
 
-    # Step A: Generate Master Story Bible & Chapter Outline
     bible_sys = f"""
 You are a Master Film Showrunner. Expand the user's idea into a {chapters}-chapter production bible for a {target_minutes}-minute {content_type} in {language}.
 Format: {arc_desc}. Style: {style}.
@@ -123,7 +118,6 @@ Return ONLY valid JSON:
     all_scenes = list()
     scene_counter = 1
 
-    # Step B: Expand each chapter into detailed scenes so 30-minute films never truncate
     for ch_idx in range(chapters):
         if progress_callback:
             progress_callback(f"Writing Chapter {ch_idx + 1}/{chapters} screenplay...")
