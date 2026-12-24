@@ -201,17 +201,14 @@ def fetch_critic_approved_frame(script_data: dict, scene: dict, width: int, heig
     last_reason = "Timeout"
 
     for attempt in range(4):
-        boost = attempt >= 1
-        compiled_prompt, neg_prompt = compile_scene_prompt(script_data, scene, boost_cue=boost)
+        compiled_prompt, neg_prompt = compile_scene_prompt(script_data, scene, boost_cue=(attempt >= 1))
         full_query = f"{compiled_prompt}. Avoid: {neg_prompt}"
         cur_seed = seed + (attempt * 41)
 
         candidate = _fetch_raw_image(full_query, width, height, seed=cur_seed, api_key=api_key, image_api_key=image_api_key)
         if candidate is not None:
             passed, reason = _critic_validate_frame(candidate, color_cue=color_cue)
-            if passed:
-                return candidate
-            if attempt == 3 and "Low pixel variance" not in reason:
+            if passed or (attempt == 3 and "Low pixel variance" not in reason):
                 return candidate
             last_reason = reason
         time.sleep(2 + attempt * 2)
@@ -306,11 +303,7 @@ def _try_colab_gpu_render(script_data: dict, scene: dict, width: int, height: in
         return False
     endpoint = colab_gpu_url.strip().rstrip("/") + "/generate_cinema_shot"
     compiled_prompt, neg_prompt = compile_scene_prompt(script_data, scene, boost_cue=True)
-    shot_mode = (scene.get("shot_mode") or scene.get("shot_category") or "DIALOGUE_ACTING").upper()
-    if (scene.get("active_speaker") or "").lower() == "narrator":
-        shot_mode = "ACTION_I2V"
-    else:
-        shot_mode = "DIALOGUE_TALKING"
+    shot_mode = "ACTION_I2V" if (scene.get("active_speaker") or "").lower() == "narrator" else "DIALOGUE_TALKING"
 
     subject = scene.get("on_screen_subject") or scene.get("active_speaker", "")
     cast_images = script_data.get("cast_images") or {}
@@ -324,16 +317,7 @@ def _try_colab_gpu_render(script_data: dict, scene: dict, width: int, height: in
             if ref_file:
                 files["ref_image"] = ("ref.png", ref_file, "image/png")
             try:
-                data = {
-                    "prompt": compiled_prompt,
-                    "negative_prompt": neg_prompt,
-                    "shot_mode": shot_mode,
-                    "has_ref": has_ref,
-                    "duration": str(scene.get("duration", 3.5)),
-                    "width": str(width),
-                    "height": str(height),
-                    "seed": str(seed),
-                }
+                data = {"prompt": compiled_prompt, "negative_prompt": neg_prompt, "shot_mode": shot_mode, "has_ref": has_ref, "duration": str(scene.get("duration", 3.5)), "width": str(width), "height": str(height), "seed": str(seed)}
                 resp = requests.post(endpoint, data=data, files=files, timeout=300)
                 if resp.status_code == 200 and len(resp.content) > 30000:
                     with open(clip_path, "wb") as out:
@@ -356,13 +340,11 @@ def render_single_scene_clip(script_data: dict, scene: dict, output_dir: str, ba
     scene_seed = base_seed + (scene_num * 1009)
     clip_path = os.path.join(output_dir, f"scene_{scene_num:02d}_clip.mp4")
 
-    # 1. Try True GPU Diffusion + IP-Adapter Cast Lock if Colab GPU Worker is connected
     if _try_colab_gpu_render(script_data, scene, width, height, clip_path, scene_seed, colab_gpu_url):
         scene["video_clip_path"] = clip_path
         scene["render_mode"] = "Colab GPU Diffusion + IP-Adapter"
         return clip_path
 
-    # 2. Standalone Cloud Mode: Critic-Approved Frame + Facial Acting / 3D Depth Parallax
     shot_cat = (scene.get("shot_mode") or scene.get("shot_category") or "DIALOGUE_ACTING").upper()
     if (scene.get("active_speaker") or "").lower() == "narrator":
         shot_cat = "EVENT_ENVIRONMENT"
@@ -382,3 +364,14 @@ def render_single_scene_clip(script_data: dict, scene: dict, output_dir: str, ba
         depth_weight = np.clip((y_norm * 0.75) + (1.0 - np.abs(x_norm)) * 0.35, 0.15, 1.0)
 
         setting = (scene.get("setting_type") or "OUTDOOR_EXTERIOR").upper()
+        env_fx = (scene.get("environment_fx") or "none").lower()
+        if setting == "INDOOR_INTERIOR" and env_fx in ("storm_rain", "ocean_spray"):
+            env_fx = "none"
+
+        rng = random.Random(scene_seed)
+        particles = list()
+        if env_fx != "none":
+            count = 50 if env_fx == "storm_rain" else 22
+            for _ in range(count):
+                if env_fx == "storm_rain":
+                    particles.append({"x": rng.uniform(0, width), "y": rng.uniform(0, height), "vx": -5.0, "vy": 15.0, "len": rng.randint(14, 24), "alpha": rng.randint(100, 175)})
