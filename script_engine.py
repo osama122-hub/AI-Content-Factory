@@ -24,6 +24,7 @@ def _clean_json(raw_text: str) -> dict:
     return json.loads(cleaned)
 
 def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq_key: str = "") -> tuple[dict, str]:
+    last_err = ""
     if gemini_key:
         client = genai.Client(api_key=gemini_key)
         for m in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
@@ -35,8 +36,9 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
                 )
                 if r and r.text:
                     return _clean_json(r.text), "Google Gemini"
-            except Exception:
-                time.sleep(1)
+            except Exception as e:
+                last_err = str(e)
+                time.sleep(1.5)
 
     if groq_key:
         url = "https://" + "api." + "groq.com" + "/openai/v1/chat/completions"
@@ -49,23 +51,27 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
             )
             if r.status_code == 200:
                 return _clean_json(r.json()["choices"][0]["message"]["content"]), "Groq Llama-3.3"
-        except Exception:
-            pass
+            last_err = f"Groq HTTP {r.status_code}"
+        except Exception as e:
+            last_err = str(e)
 
+    # Zero-Sign-In Free Pollinations Text Endpoint (POST + GET fallback with polite cooldown)
     p_url = "https://" + "text." + "pollinations.ai/"
-    for attempt in range(3):
+    for attempt in range(4):
+        time.sleep(3 + attempt * 3)
         try:
             r = requests.post(
                 p_url,
                 json={"messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}], "model": "openai", "jsonMode": True},
-                timeout=70,
+                timeout=85,
             )
             if r.status_code == 200 and r.text:
                 return _clean_json(r.text), "Pollinations Zero-Key AI"
-        except Exception:
-            time.sleep(2 + attempt)
+            last_err = f"Pollinations HTTP {r.status_code}"
+        except Exception as e:
+            last_err = str(e)
 
-    raise RuntimeError("Could not reach AI script generator. Check internet connection and retry.")
+    raise RuntimeError(f"AI script generator busy ({last_err}). Try again or add a free Gemini/Groq key in Optional Speed Keys.")
 
 def generate_production_script(
     idea: str,
