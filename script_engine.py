@@ -111,11 +111,12 @@ def _clean_and_parse_json(raw_text: str) -> dict:
         raise ValueError("Returned JSON is missing valid 'scenes' list.")
     return data
 
-def _try_gemini(system_instruction: str, user_prompt: str, api_key: str) -> dict | None:
+def _try_gemini(system_instruction: str, user_prompt: str, api_key: str) -> tuple[dict | None, str]:
     if not api_key:
-        return None
+        return None, "No Gemini key provided"
     client = genai.Client(api_key=api_key)
-    for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
+    last_err = ""
+    for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"):
         for _ in range(2):
             try:
                 resp = client.models.generate_content(
@@ -129,15 +130,16 @@ def _try_gemini(system_instruction: str, user_prompt: str, api_key: str) -> dict
                     ),
                 )
                 if resp and resp.text:
-                    return _clean_and_parse_json(resp.text)
-            except Exception:
+                    return _clean_and_parse_json(resp.text), ""
+            except Exception as e:
+                last_err = f"{model_name}: {e}"
                 time.sleep(1.5)
-    return None
+    return None, last_err
 
-def _try_groq(system_instruction: str, user_prompt: str, groq_key: str) -> dict | None:
+def _try_groq(system_instruction: str, user_prompt: str, groq_key: str) -> tuple[dict | None, str]:
     if not groq_key:
-        return None
-    url = "https://" + "https://groq.com" + "/openai/v1/chat/completions"
+        return None, "No Groq key provided"
+    url = "https://" + "api." + "groq.com" + "/openai/v1/chat/completions"
     headers = {"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"}
     payload = {
         "model": "llama-3.3-70b-versatile",
@@ -153,12 +155,12 @@ def _try_groq(system_instruction: str, user_prompt: str, groq_key: str) -> dict 
         resp = requests.post(url, headers=headers, json=payload, timeout=55)
         if resp.status_code == 200:
             content = resp.json()["choices"][0]["message"]["content"]
-            return _clean_and_parse_json(content)
-    except Exception:
-        pass
-    return None
+            return _clean_and_parse_json(content), ""
+        return None, f"Groq HTTP {resp.status_code}: {resp.text[:140]}"
+    except Exception as e:
+        return None, f"Groq error: {e}"
 
-def _try_pollinations_text(system_instruction: str, user_prompt: str) -> dict | None:
+def _try_pollinations_text(system_instruction: str, user_prompt: str) -> tuple[dict | None, str]:
     url = "https://" + "text." + "pollinations.ai/"
     payload = {
         "messages": [
@@ -171,10 +173,10 @@ def _try_pollinations_text(system_instruction: str, user_prompt: str) -> dict | 
     try:
         resp = requests.post(url, json=payload, timeout=65)
         if resp.status_code == 200 and resp.text:
-            return _clean_and_parse_json(resp.text)
-    except Exception:
-        pass
-    return None
+            return _clean_and_parse_json(resp.text), ""
+        return None, f"Pollinations HTTP {resp.status_code}"
+    except Exception as e:
+        return None, f"Pollinations error: {e}"
 
 def generate_production_script(
     idea: str,
@@ -191,19 +193,19 @@ def generate_production_script(
 
     sys_inst, usr_prompt = _build_director_prompt(idea, content_type, style, language, aspect_ratio, num_scenes)
 
-    script_data = _try_gemini(sys_inst, usr_prompt, g_key)
+    script_data, g_err = _try_gemini(sys_inst, usr_prompt, g_key)
     if script_data:
         script_data["script_engine_used"] = "Google Gemini"
         return script_data
 
-    script_data = _try_groq(sys_inst, usr_prompt, q_key)
+    script_data, q_err = _try_groq(sys_inst, usr_prompt, q_key)
     if script_data:
         script_data["script_engine_used"] = "Groq Llama-3.3-70B"
         return script_data
 
-    script_data = _try_pollinations_text(sys_inst, usr_prompt)
+    script_data, p_err = _try_pollinations_text(sys_inst, usr_prompt)
     if script_data:
         script_data["script_engine_used"] = "Pollinations Free LLM"
         return script_data
 
-    raise RuntimeError("All script engines were temporarily unreachable. Please check your Gemini/Groq API key and try again.")
+    raise RuntimeError(f"Script engines failed -> Gemini: [{g_err}] | Groq: [{q_err}] | Pollinations: [{p_err}]")
