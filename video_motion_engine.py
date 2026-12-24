@@ -78,8 +78,9 @@ def _critic_validate_frame(img: Image.Image, color_cue: str = "none") -> tuple[b
     dy = np.abs(arr_f[1:, :, :] - arr_f[:-1, :, :])
     edge_energy = float(np.mean(dx) + np.mean(dy))
 
-    if overall_std <= 12.0 or edge_energy <= 2.2:
-        return False, "Low pixel variance (blank or flat frame)"
+    # Only reject truly solid/blank frames; allow dark midnight storm scenes
+    if overall_std <= 3.0 or edge_energy <= 0.7:
+        return False, f"Blank frame (std={overall_std:.1f})"
 
     if (color_cue or "").lower() == "crimson_red_sky":
         upper_rgb = rgb[: int(rgb.shape[0] * 0.65), :, :]
@@ -91,6 +92,7 @@ def _critic_validate_frame(img: Image.Image, color_cue: str = "none") -> tuple[b
             return False, f"Missing crimson red sky cue (red ratio={red_ratio:.4f})"
 
     return True, "OK"
+
 
 def _validate_video_file(video_path: str) -> bool:
     if not os.path.exists(video_path) or os.path.getsize(video_path) < 30000:
