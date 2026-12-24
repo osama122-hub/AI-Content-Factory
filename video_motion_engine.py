@@ -355,23 +355,51 @@ def render_single_scene_clip(script_data: dict, scene: dict, output_dir: str, ba
         portrait_img = fetch_critic_approved_frame(script_data, scene, width, height, seed=scene_seed, api_key=api_key, image_api_key=image_api_key)
         rgb_frames = _apply_facial_acting_pass(np.asarray(portrait_img.convert("RGB"), dtype=np.uint8), speech_env, fps, total_frames)
     else:
-        canvas_w = int(width * 1.16)
-        canvas_h = int(height * 1.12)
+        canvas_w, canvas_h = int(width * 1.16), int(height * 1.12)
         base_img = fetch_critic_approved_frame(script_data, scene, canvas_w, canvas_h, seed=scene_seed, api_key=api_key, image_api_key=image_api_key)
-
         y_norm = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
         x_norm = np.linspace(-1.0, 1.0, width, dtype=np.float32)[None, :]
         depth_weight = np.clip((y_norm * 0.75) + (1.0 - np.abs(x_norm)) * 0.35, 0.15, 1.0)
+        base_arr = np.asarray(base_img.convert("RGB"), dtype=np.uint8)
+        max_shift_x, max_shift_y = canvas_w - width, canvas_h - height
+        direction = 1 if scene_num % 2 == 1 else -1
+        grid_y, grid_x = np.mgrid[0:height, 0:width]
 
-        setting = (scene.get("setting_type") or "OUTDOOR_EXTERIOR").upper()
-        env_fx = (scene.get("environment_fx") or "none").lower()
-        if setting == "INDOOR_INTERIOR" and env_fx in ("storm_rain", "ocean_spray"):
-            env_fx = "none"
+        rgb_frames = list()
+        for f_idx in range(total_frames):
+            t = f_idx / max(1, total_frames - 1)
+            sec = f_idx / fps
+            voice_amp = float(speech_env[f_idx])
+            prog = t if direction == 1 else (1.0 - t)
+            shift_x = (prog * max_shift_x * 0.52) + (depth_weight * prog * max_shift_x * 0.44)
+            shift_y = (max_shift_y * 0.5) + np.sin(sec * 1.6) * (max_shift_y * 0.22) - (depth_weight * voice_amp * 5.0)
+            sx = np.clip((grid_x + shift_x).astype(np.int32), 0, canvas_w - 1)
+            sy = np.clip((grid_y + shift_y).astype(np.int32), 0, canvas_h - 1)
+            rgb_frames.append(base_arr[sy, sx])
+    ffmpeg_cmd = ["ffmpeg", "-y", "-f", "rawvideo", "-vcodec", "rawvideo", "-s", f"{width}x{height}", "-pix_fmt", "rgb24", "-r", str(fps), "-i", "-", "-i", scene["audio_path"], "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", clip_path]
+    proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    for rgb in rgb_frames:
+        proc.stdin.write(rgb.tobytes())
+    proc.stdin.close()
+    proc.wait()
 
-        rng = random.Random(scene_seed)
-        particles = list()
-        if env_fx != "none":
-            count = 50 if env_fx == "storm_rain" else 22
-            for _ in range(count):
-                if env_fx == "storm_rain":
-                    particles.append({"x": rng.uniform(0, width), "y": rng.uniform(0, height), "vx": -5.0, "vy": 15.0, "len": rng.randint(14, 24), "alpha": rng.randint(100, 175)})
+    if not _validate_video_file(clip_path):
+        raise RuntimeError(f"Asset validation failed for Scene {scene_num}.")
+
+    scene["video_clip_path"] = clip_path
+    scene["render_mode"] = "Facial Acting + Lip-Sync" if shot_cat == "DIALOGUE_ACTING" else "3D Depth-Parallax Event"
+    return clip_path
+
+def generate_scene_videos(script_data: dict, output_dir: str, colab_gpu_url: str = "", api_key: str = "", image_api_key: str = "", progress_callback=None) -> dict:
+    os.makedirs(output_dir, exist_ok=True)
+    scenes = list(script_data.get("scenes") or ())
+    base_seed = script_data.get("master_seed") or random.randint(10000, 89999)
+    script_data["master_seed"] = base_seed
+
+    for idx, scene in enumerate(scenes):
+        scene_num = scene["scene_number"]
+        if progress_callback:
+            progress_callback(idx, len(scenes), f"Rendering & critic-checking Scene {scene_num}/{len(scenes)}...")
+        render_single_scene_clip(script_data, scene, output_dir, base_seed, api_key=api_key, image_api_key=image_api_key, colab_gpu_url=colab_gpu_url)
+
+    return script_data
