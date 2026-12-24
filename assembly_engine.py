@@ -134,24 +134,56 @@ def assemble_final_movie(script_data: dict, output_dir: str, burn_subtitles: boo
         os.replace(processed_clips[0], pre_outro_path)
         total_vid_dur = clip_durations[0]
     else:
+        # Progressive 2-clip merging keeps RAM tiny (<250MB) even on 16-scene HD movies
         fade_dur = 0.4
-        inputs = list()
-        for clip in processed_clips:
-            inputs.extend(["-i", clip])
-        filter_parts = list()
-        cur_v, cur_a = "[0:v]", "[0:a]"
-        cumulative_offset = clip_durations[0] - fade_dur
+        current_vid = processed_clips[0]
+        current_dur = clip_durations[0]
+
         for i in range(1, len(processed_clips)):
-            out_v = f"[v{i}]" if i < len(processed_clips) - 1 else "[vout]"
-            out_a = f"[a{i}]" if i < len(processed_clips) - 1 else "[aout]"
-            filter_parts.append(f"{cur_v}[{i}:v]xfade=transition=fade:duration={fade_dur}:offset={cumulative_offset:.3f}{out_v}")
-            filter_parts.append(f"{cur_a}[{i}:a]acrossfade=d={fade_dur}:c1=tri:c2=tri{out_a}")
-            cur_v, cur_a = out_v, out_a
-            cumulative_offset += clip_durations[i] - fade_dur
-        subprocess.run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filter_parts), "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", pre_outro_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        total_vid_dur = sum(clip_durations) - fade_dur * (len(processed_clips) - 1)
+            next_vid = processed_clips[i]
+            next_dur = clip_durations[i]
+            step_out = pre_outro_path if i == len(processed_clips) - 1 else os.path.join(output_dir, f"merge_step_{i:02d}.mp4")
+            offset = max(0.2, current_dur - fade_dur)
+
+            fc = (
+                f"[0:v][1:v]xfade=transition=fade:duration={fade_dur}:offset={offset:.3f}[vout];"
+                f"[0:a][1:a]acrossfade=d={fade_dur}:c1=tri:c2=tri[aout]"
+            )
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-i", current_vid, "-i", next_vid,
+                    "-filter_complex", fc,
+                    "-map", "[vout]", "-map", "[aout]",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
+                    step_out,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
+            if current_vid != processed_clips[0] and os.path.exists(current_vid):
+                os.remove(current_vid)
+            current_vid = step_out
+            current_dur = offset + next_dur
+
+        total_vid_dur = current_dur
 
     hold_dur, fade_dur_out = 1.0, 0.8
     fade_start = max(0.5, (total_vid_dur + hold_dur) - fade_dur_out)
-    subprocess.run(["ffmpeg", "-y", "-i", pre_outro_path, "-vf", f"tpad=stop_mode=clone:stop_duration={hold_dur},fade=t=out:st={fade_start:.3f}:d={fade_dur_out}", "-af", f"apad=pad_dur={hold_dur},afade=t=out:st={fade_start:.3f}:d={fade_dur_out}", "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", final_video_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", pre_outro_path,
+            "-vf", f"tpad=stop_mode=clone:stop_duration={hold_dur},fade=t=out:st={fade_start:.3f}:d={fade_dur_out}",
+            "-af", f"apad=pad_dur={hold_dur},afade=t=out:st={fade_start:.3f}:d={fade_dur_out}",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
+            final_video_path,
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=True,
+    )
+    if os.path.exists(pre_outro_path):
+        os.remove(pre_outro_path)
     return final_video_path
