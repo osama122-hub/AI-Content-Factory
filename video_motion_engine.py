@@ -45,22 +45,13 @@ def compile_scene_prompt(script_data: dict, scene: dict, boost_cue: bool = False
         cue_prefix = "warm golden amber light illuminating the subject, "
 
     if shot_mode in ("EVENT_ENVIRONMENT", "ACTION_I2V"):
-        compiled = (
-            f"{style_prefix}. {cue_prefix}Wide cinematic shot at {location}. "
-            f"{action_verb}. {lighting_lock}. {landmark_lock}. Unified full-frame scene, sharp focus"
-        )
+        compiled = f"{style_prefix}. {cue_prefix}Wide cinematic shot at {location}. {action_verb}. {lighting_lock}. {landmark_lock}. Unified full-frame scene, sharp focus"
     else:
         subject = scene.get("on_screen_subject") or speaker
         char_token = characters.get(subject, "")
-        compiled = (
-            f"{style_prefix}. {cue_prefix}Chest-up medium close-up of {subject} ({char_token}) inside {location}. "
-            f"Expression and pose: {action_verb}. {lighting_lock}. Unified lighting, sharp focus"
-        )
+        compiled = f"{style_prefix}. {cue_prefix}Chest-up medium close-up of {subject} ({char_token}) inside {location}. Expression and pose: {action_verb}. {lighting_lock}. Unified lighting, sharp focus"
 
-    neg_tags = list([
-        "duplicate landmark", "pasted cutout", "green screen halo", "distorted hands",
-        "watermark", "text", "blurry", "low quality"
-    ])
+    neg_tags = list(["duplicate landmark", "pasted cutout", "green screen halo", "distorted hands", "watermark", "text", "blurry", "low quality"])
     if setting == "INDOOR_INTERIOR":
         neg_tags.extend(["open ocean waves", "outdoor beach", "open sky"])
     if shot_mode in ("EVENT_ENVIRONMENT", "ACTION_I2V"):
@@ -130,13 +121,11 @@ def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: s
             continue
     return None
 
-def _fetch_raw_image(prompt: str, width: int, height: int, seed: int, api_key: str = "", image_api_key: str = "") -> Image.Image | None:
+def _fetch_raw_image(prompt: str, width: int, height: int, seed: int, api_key: str = "", image_api_key: str = ""):
     clean_img_key = (image_api_key or "").strip().strip("'\"")
-
     img = _generate_via_huggingface(prompt, width, height, clean_img_key)
     if img is not None:
         return img
-
     img = _generate_via_gemini_native(prompt, width, height, api_key)
     if img is not None:
         return img
@@ -170,7 +159,6 @@ def _fetch_raw_image(prompt: str, width: int, height: int, seed: int, api_key: s
     return None
 
 def generate_cast_sheets(script_data: dict, output_dir: str, api_key: str = "", image_api_key: str = "", colab_gpu_url: str = "") -> dict:
-    """Generates & locks Master Character Reference Portraits before rendering any scenes."""
     os.makedirs(output_dir, exist_ok=True)
     characters = script_data.get("characters") or {}
     style_prefix = script_data.get("style_prefix") or script_data.get("global_style_constant", "Cinematic 3D Animation")
@@ -184,7 +172,6 @@ def generate_cast_sheets(script_data: dict, output_dir: str, api_key: str = "", 
             cast_paths[char_name] = ref_path
             continue
 
-        # Try Colab GPU cast generator first if connected
         if colab_gpu_url and colab_gpu_url.strip():
             try:
                 resp = requests.post(
@@ -193,9 +180,8 @@ def generate_cast_sheets(script_data: dict, output_dir: str, api_key: str = "", 
                     timeout=90,
                 )
                 if resp.status_code == 200 and resp.json().get("image_b64"):
-                    raw_bytes = base64.b64decode(resp.json()["image_b64"])
                     with open(ref_path, "wb") as f:
-                        f.write(raw_bytes)
+                        f.write(base64.b64decode(resp.json()["image_b64"]))
                     cast_paths[char_name] = ref_path
                     continue
             except Exception:
@@ -203,6 +189,13 @@ def generate_cast_sheets(script_data: dict, output_dir: str, api_key: str = "", 
 
         prompt = f"{style_prefix}. Character portrait of {char_name}, {char_desc}, chest-up medium close-up, sharp facial details, single person"
         img = _fetch_raw_image(prompt, 512, 512, seed=base_seed + idx, api_key=api_key, image_api_key=image_api_key)
+        if img is not None:
+            img.convert("RGB").save(ref_path, format="PNG")
+            cast_paths[char_name] = ref_path
+
+    script_data["cast_images"] = cast_paths
+    return script_data
+
 def fetch_critic_approved_frame(script_data: dict, scene: dict, width: int, height: int, seed: int, api_key: str = "", image_api_key: str = "") -> Image.Image:
     color_cue = (scene.get("required_color_cue") or "none").lower()
     last_reason = "Timeout"
