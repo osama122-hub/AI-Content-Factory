@@ -31,7 +31,13 @@ def compile_scene_prompt(script_data: dict, scene: dict, boost_cue: bool = False
     shot_mode = (scene.get("shot_mode") or scene.get("shot_category") or "DIALOGUE_ACTING").upper()
     speaker = scene.get("active_speaker", "Narrator")
     if speaker.lower() == "narrator":
-        shot_mode = "EVENT_ENVIRONMENT"
+        shot_mode = "CHARACTER_ACTION"
+
+    # Always resolve a real named character from the cast list so no shot is ever empty scenery
+    subject = scene.get("on_screen_subject") or speaker
+    if subject not in characters and characters:
+        subject = next(iter(characters.keys()))
+    char_token = characters.get(subject, "")
 
     location = scene.get("location_setting", "cinematic set")
     action_verb = scene.get("action_verb") or scene.get("visual_beat_prompt") or scene.get("video_motion_prompt", "")
@@ -40,22 +46,27 @@ def compile_scene_prompt(script_data: dict, scene: dict, boost_cue: bool = False
 
     cue_prefix = ""
     if color_cue == "crimson_red_sky":
-        cue_prefix = "vivid glowing crimson red distress flare streaking across dark midnight fog, "
+        cue_prefix = "vivid glowing crimson red distress flare streaking across dark midnight fog behind the character, "
     elif color_cue == "warm_amber_glow":
-        cue_prefix = "warm golden amber light illuminating the subject, "
+        cue_prefix = "warm golden amber lantern light illuminating the character, "
 
-    if shot_mode in ("EVENT_ENVIRONMENT", "ACTION_I2V"):
-        compiled = f"{style_prefix}. {cue_prefix}Wide cinematic shot at {location}. {action_verb}. {lighting_lock}. {landmark_lock}. Unified full-frame scene, sharp focus"
+    if shot_mode in ("CHARACTER_ACTION", "EVENT_ENVIRONMENT", "ACTION_I2V"):
+        compiled = (
+            f"{style_prefix}. {cue_prefix}Medium wide cinematic action shot of {subject} ({char_token}) at {location}. "
+            f"{subject} is {action_verb}. {lighting_lock}. {landmark_lock}. Character clearly visible in foreground, sharp focus"
+        )
     else:
-        subject = scene.get("on_screen_subject") or speaker
-        char_token = characters.get(subject, "")
-        compiled = f"{style_prefix}. {cue_prefix}Chest-up medium close-up of {subject} ({char_token}) inside {location}. Expression and pose: {action_verb}. {lighting_lock}. Unified lighting, sharp focus"
+        compiled = (
+            f"{style_prefix}. {cue_prefix}Chest-up medium close-up of {subject} ({char_token}) inside {location}. "
+            f"Expression and pose: {action_verb}. {lighting_lock}. Unified lighting, sharp focus"
+        )
 
-    neg_tags = list(["duplicate landmark", "pasted cutout", "green screen halo", "distorted hands", "watermark", "text", "blurry", "low quality"])
+    neg_tags = list([
+        "empty landscape", "no people", "empty room", "duplicate landmark", "pasted cutout",
+        "distorted hands", "watermark", "text", "blurry", "low quality"
+    ])
     if setting == "INDOOR_INTERIOR":
         neg_tags.extend(["open ocean waves", "outdoor beach", "open sky"])
-    if shot_mode in ("EVENT_ENVIRONMENT", "ACTION_I2V"):
-        neg_tags.extend(["talking head closeup", "looking at camera smiling"])
 
     return compiled, ", ".join(neg_tags)
 
