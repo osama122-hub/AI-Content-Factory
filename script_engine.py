@@ -115,7 +115,7 @@ def _try_gemini(system_instruction: str, user_prompt: str, api_key: str) -> dict
     if not api_key:
         return None
     client = genai.Client(api_key=api_key)
-    for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"):
+    for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
         for _ in range(2):
             try:
                 resp = client.models.generate_content(
@@ -124,6 +124,7 @@ def _try_gemini(system_instruction: str, user_prompt: str, api_key: str) -> dict
                     config=types.GenerateContentConfig(
                         system_instruction=system_instruction,
                         temperature=0.65,
+                        max_output_tokens=8192,
                         response_mime_type="application/json",
                     ),
                 )
@@ -136,7 +137,7 @@ def _try_gemini(system_instruction: str, user_prompt: str, api_key: str) -> dict
 def _try_groq(system_instruction: str, user_prompt: str, groq_key: str) -> dict | None:
     if not groq_key:
         return None
-    url = "https://groq.com"
+    url = "https://" + "https://groq.com" + "/openai/v1/chat/completions"
     headers = {"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"}
     payload = {
         "model": "llama-3.3-70b-versatile",
@@ -145,10 +146,11 @@ def _try_groq(system_instruction: str, user_prompt: str, groq_key: str) -> dict 
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.65,
+        "max_tokens": 6000,
         "response_format": {"type": "json_object"},
     }
     try:
-        resp = requests.post(url, headers=headers, json=payload, timeout=45)
+        resp = requests.post(url, headers=headers, json=payload, timeout=55)
         if resp.status_code == 200:
             content = resp.json()["choices"][0]["message"]["content"]
             return _clean_and_parse_json(content)
@@ -157,7 +159,7 @@ def _try_groq(system_instruction: str, user_prompt: str, groq_key: str) -> dict 
     return None
 
 def _try_pollinations_text(system_instruction: str, user_prompt: str) -> dict | None:
-    url = "https://pollinations.ai"
+    url = "https://" + "text." + "pollinations.ai/"
     payload = {
         "messages": [
             {"role": "system", "content": system_instruction},
@@ -167,7 +169,7 @@ def _try_pollinations_text(system_instruction: str, user_prompt: str) -> dict | 
         "jsonMode": True,
     }
     try:
-        resp = requests.post(url, json=payload, timeout=60)
+        resp = requests.post(url, json=payload, timeout=65)
         if resp.status_code == 200 and resp.text:
             return _clean_and_parse_json(resp.text)
     except Exception:
@@ -184,10 +186,11 @@ def generate_production_script(
     api_key: str = None,
     groq_api_key: str = None,
 ) -> dict:
-    g_key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
-    q_key = (groq_api_key or os.environ.get("GROQ_API_KEY") or "").strip()
+    g_key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip().strip("'\"")
+    q_key = (groq_api_key or os.environ.get("GROQ_API_KEY") or "").strip().strip("'\"")
 
     sys_inst, usr_prompt = _build_director_prompt(idea, content_type, style, language, aspect_ratio, num_scenes)
+
     script_data = _try_gemini(sys_inst, usr_prompt, g_key)
     if script_data:
         script_data["script_engine_used"] = "Google Gemini"
