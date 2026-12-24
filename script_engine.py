@@ -23,11 +23,13 @@ def _clean_json(raw_text: str) -> dict:
         cleaned = cleaned[s : e + 1]
     return json.loads(cleaned)
 
-def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq_key: str = "") -> tuple[dict, str]:
-    last_err = ""
+def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq_key: str = "", img_key: str = "") -> tuple[dict, str]:
+    errors = list()
+
+    # 1. Google Gemini
     if gemini_key:
         client = genai.Client(api_key=gemini_key)
-        for m in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        for m in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"):
             try:
                 r = client.models.generate_content(
                     model=m,
@@ -35,11 +37,12 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
                     config=types.GenerateContentConfig(system_instruction=sys_prompt, temperature=0.65, max_output_tokens=8192, response_mime_type="application/json"),
                 )
                 if r and r.text:
-                    return _clean_json(r.text), "Google Gemini"
+                    return _clean_json(r.text), f"Google Gemini ({m})"
             except Exception as e:
-                last_err = str(e)
-                time.sleep(1.5)
+                errors.append(f"Gemini {m}: {str(e)[:90]}")
+                time.sleep(1.0)
 
+    # 2. Groq Llama-3.3-70B
     if groq_key:
         url = "https://" + "api." + "groq.com" + "/openai/v1/chat/completions"
         try:
@@ -50,28 +53,37 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
                 timeout=55,
             )
             if r.status_code == 200:
-                return _clean_json(r.json()["choices"][0]["message"]["content"]), "Groq Llama-3.3"
-            last_err = f"Groq HTTP {r.status_code}"
+                return _clean_json(r.json()["choices"][0]["message"]["content"]), "Groq Llama-3.3-70B"
+            errors.append(f"Groq HTTP {r.status_code}: {r.text[:90]}")
         except Exception as e:
-            last_err = str(e)
+            errors.append(f"Groq: {str(e)[:90]}")
 
-    # Zero-Sign-In Free Pollinations Text Endpoint (POST + GET fallback with polite cooldown)
-    p_url = "https://" + "text." + "pollinations.ai/"
-    for attempt in range(4):
-        time.sleep(3 + attempt * 3)
+    # 3. Pollinations Text (Authenticated gen.pollinations.ai if sk_ key provided, else public)
+    if img_key and not img_key.startswith("hf_"):
+        p_url = "https://" + "gen." + "pollinations.ai" + "/v1/chat/completions"
+        p_headers = {"Authorization": f"Bearer {img_key}", "Content-Type": "application/json"}
+    else:
+        p_url = "https://" + "text." + "pollinations.ai/"
+        p_headers = {"Content-Type": "application/json"}
+
+    for attempt in range(3):
+        time.sleep(2 + attempt * 2)
         try:
             r = requests.post(
                 p_url,
+                headers=p_headers,
                 json={"messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}], "model": "openai", "jsonMode": True},
-                timeout=85,
+                timeout=75,
             )
             if r.status_code == 200 and r.text:
-                return _clean_json(r.text), "Pollinations Zero-Key AI"
-            last_err = f"Pollinations HTTP {r.status_code}"
+                data = r.json() if "choices" in r.text else None
+                raw_out = data["choices"][0]["message"]["content"] if (isinstance(data, dict) and "choices" in data) else r.text
+                return _clean_json(raw_out), "Pollinations AI"
+            errors.append(f"Pollinations HTTP {r.status_code}")
         except Exception as e:
-            last_err = str(e)
+            errors.append(f"Pollinations: {str(e)[:90]}")
 
-    raise RuntimeError(f"AI script generator busy ({last_err}). Try again or add a free Gemini/Groq key in Optional Speed Keys.")
+    raise RuntimeError(" | ".join(errors) or "All script generators unavailable.")
 
 def generate_production_script(
     idea: str,
