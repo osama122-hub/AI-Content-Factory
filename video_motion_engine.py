@@ -143,21 +143,22 @@ def _fetch_raw_image(prompt: str, width: int, height: int, seed: int, api_key: s
     if img is not None:
         return img
 
-    encoded = urllib.parse.quote(prompt[:255])
+    encoded = urllib.parse.quote(prompt[:250])
     req_h = int(height * 1.08)
     headers = {"User-Agent": "Mozilla/5.0"}
-    models = ("flux", "turbo")
+    models = ("flux", "zimage", "turbo")
+
+    gen_domain = "gen" + "." + "pollinations" + "." + "ai"
+    pub_domain = "image" + "." + "pollinations" + "." + "ai"
 
     for attempt in range(4):
         model_name = models[attempt % len(models)]
         cur_seed = seed + (attempt * 41)
         if clean_img_key and not clean_img_key.startswith("hf_"):
             headers["Authorization"] = f"Bearer {clean_img_key}"
-            base_host = "https://" + "gen." + "pollinations.ai"
-            url = base_host + "/image/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true&key={clean_img_key}"
+            url = f"https://{gen_domain}/image/{encoded}?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true&key={clean_img_key}"
         else:
-            base_host = "https://" + "image." + "pollinations.ai"
-            url = base_host + "/prompt/" + encoded + f"?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
+            url = f"https://{pub_domain}/prompt/{encoded}?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
 
         try:
             resp = requests.get(url, headers=headers, timeout=85)
