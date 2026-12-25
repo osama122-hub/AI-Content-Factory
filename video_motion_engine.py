@@ -23,9 +23,8 @@ def get_resolution(aspect_ratio: str) -> tuple[int, int]:
     return (1280, 720)
 
 def compile_scene_prompt(script_data: dict, scene: dict, boost_cue: bool = False) -> tuple[str, str]:
-    style_prefix = script_data.get("style_prefix") or script_data.get("global_style_constant", "Cinematic 3D Animation")
+    style_prefix = script_data.get("style_prefix") or script_data.get("global_style_constant", "3D Pixar animation")
     lighting_lock = script_data.get("lighting_lock") or script_data.get("global_weather_time_lock", "cinematic lighting")
-    landmark_lock = script_data.get("landmark_lock", "single solitary landmark, no duplicate buildings")
     characters = script_data.get("characters", {})
 
     shot_mode = (scene.get("shot_mode") or scene.get("shot_category") or "DIALOGUE_ACTING").upper()
@@ -33,42 +32,25 @@ def compile_scene_prompt(script_data: dict, scene: dict, boost_cue: bool = False
     if speaker.lower() == "narrator":
         shot_mode = "CHARACTER_ACTION"
 
-    # Always resolve a real named character from the cast list so no shot is ever empty scenery
+    # Always lock onto an actual named character from the cast list
     subject = scene.get("on_screen_subject") or speaker
     if subject not in characters and characters:
         subject = next(iter(characters.keys()))
     char_token = characters.get(subject, "")
 
     location = scene.get("location_setting", "cinematic set")
-    action_verb = scene.get("action_verb") or scene.get("visual_beat_prompt") or scene.get("video_motion_prompt", "")
+    action_verb = scene.get("action_verb") or scene.get("visual_beat_prompt") or ""
     color_cue = (scene.get("required_color_cue") or "none").lower()
-    setting = (scene.get("setting_type") or "OUTDOOR_EXTERIOR").upper()
+    cue_text = "vivid glowing crimson red flare in dark sky, " if color_cue == "crimson_red_sky" else ""
 
-    cue_prefix = ""
-    if color_cue == "crimson_red_sky":
-        cue_prefix = "vivid glowing crimson red distress flare streaking across dark midnight fog behind the character, "
-    elif color_cue == "warm_amber_glow":
-        cue_prefix = "warm golden amber lantern light illuminating the character, "
-
+    # Put CHARACTER + ACTION first so SD1.5 / AnimateDiff CLIP 77-token limit NEVER cuts off the person!
     if shot_mode in ("CHARACTER_ACTION", "EVENT_ENVIRONMENT", "ACTION_I2V"):
-        compiled = (
-            f"{style_prefix}. {cue_prefix}Medium wide cinematic action shot of {subject} ({char_token}) at {location}. "
-            f"{subject} is {action_verb}. {lighting_lock}. {landmark_lock}. Character clearly visible in foreground, sharp focus"
-        )
+        compiled = f"1person, {subject}, {char_token}, {action_verb}, at {location}, {cue_text}{lighting_lock}, {style_prefix}, sharp focus"
     else:
-        compiled = (
-            f"{style_prefix}. {cue_prefix}Chest-up medium close-up of {subject} ({char_token}) inside {location}. "
-            f"Expression and pose: {action_verb}. {lighting_lock}. Unified lighting, sharp focus"
-        )
+        compiled = f"chest-up portrait of 1person, {subject}, {char_token}, {action_verb}, inside {location}, {lighting_lock}, {style_prefix}, sharp focus"
 
-    neg_tags = list([
-        "empty landscape", "no people", "empty room", "duplicate landmark", "pasted cutout",
-        "distorted hands", "watermark", "text", "blurry", "low quality"
-    ])
-    if setting == "INDOOR_INTERIOR":
-        neg_tags.extend(["open ocean waves", "outdoor beach", "open sky"])
-
-    return compiled, ", ".join(neg_tags)
+    neg_tags = "empty scenery, no people, empty room, landscape only, duplicate person, watermark, text, blurry, deformed"
+    return compiled, neg_tags
 
 def _critic_validate_frame(img: Image.Image, color_cue: str = "none") -> tuple[bool, str]:
     rgb = np.asarray(img.convert("RGB"), dtype=np.uint8)
@@ -321,6 +303,8 @@ def _try_colab_gpu_render(script_data: dict, scene: dict, width: int, height: in
 
     subject = scene.get("on_screen_subject") or scene.get("active_speaker", "")
     cast_images = script_data.get("cast_images") or {}
+    if subject not in cast_images and cast_images:
+        subject = next(iter(cast_images.keys()))
     ref_path = cast_images.get(subject, "")
     has_ref = "1" if (ref_path and os.path.exists(ref_path)) else "0"
 
