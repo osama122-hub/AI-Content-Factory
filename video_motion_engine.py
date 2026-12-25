@@ -299,7 +299,9 @@ def _try_colab_gpu_render(script_data: dict, scene: dict, width: int, height: in
         return False
     endpoint = colab_gpu_url.strip().rstrip("/") + "/generate_cinema_shot"
     compiled_prompt, neg_prompt = compile_scene_prompt(script_data, scene, boost_cue=True)
-    shot_mode = "ACTION_I2V" if (scene.get("active_speaker") or "").lower() == "narrator" else "DIALOGUE_TALKING"
+    
+    speaker = (scene.get("active_speaker") or "").lower()
+    shot_mode = "ACTION_I2V" if speaker == "narrator" else "DIALOGUE_TALKING"
 
     subject = scene.get("on_screen_subject") or scene.get("active_speaker", "")
     cast_images = script_data.get("cast_images") or {}
@@ -308,25 +310,32 @@ def _try_colab_gpu_render(script_data: dict, scene: dict, width: int, height: in
     ref_path = cast_images.get(subject, "")
     has_ref = "1" if (ref_path and os.path.exists(ref_path)) else "0"
 
-    try:
-        with open(scene["audio_path"], "rb") as af:
-            files = {"audio": ("voice.mp3", af, "audio/mpeg")}
-            ref_file = open(ref_path, "rb") if has_ref == "1" else None
+    with open(scene["audio_path"], "rb") as af:
+        files = {"audio": ("voice.mp3", af, "audio/mpeg")}
+        ref_file = open(ref_path, "rb") if has_ref == "1" else None
+        if ref_file:
+            files["ref_image"] = ("ref.png", ref_file, "image/png")
+        try:
+            data = {
+                "prompt": compiled_prompt,
+                "negative_prompt": neg_prompt,
+                "shot_mode": shot_mode,
+                "has_ref": has_ref,
+                "duration": str(scene.get("duration", 3.5)),
+                "width": str(width),
+                "height": str(height),
+                "seed": str(seed),
+            }
+            resp = requests.post(endpoint, data=data, files=files, timeout=360)
+            if resp.status_code == 200 and len(resp.content) > 30000:
+                with open(clip_path, "wb") as out:
+                    out.write(resp.content)
+                return _validate_video_file(clip_path)
+            raise RuntimeError(f"Colab GPU returned HTTP {resp.status_code}: {resp.text[:160]}")
+        finally:
             if ref_file:
-                files["ref_image"] = ("ref.png", ref_file, "image/png")
-            try:
-                data = {"prompt": compiled_prompt, "negative_prompt": neg_prompt, "shot_mode": shot_mode, "has_ref": has_ref, "duration": str(scene.get("duration", 3.5)), "width": str(width), "height": str(height), "seed": str(seed)}
-                resp = requests.post(endpoint, data=data, files=files, timeout=300)
-                if resp.status_code == 200 and len(resp.content) > 30000:
-                    with open(clip_path, "wb") as out:
-                        out.write(resp.content)
-                    return _validate_video_file(clip_path)
-            finally:
-                if ref_file:
-                    ref_file.close()
-    except Exception:
-        pass
-    return False
+                ref_file.close()
+
 
 def render_single_scene_clip(script_data: dict, scene: dict, output_dir: str, base_seed: int, api_key: str = "", image_api_key: str = "", colab_gpu_url: str = "") -> str:
     os.makedirs(output_dir, exist_ok=True)
