@@ -114,10 +114,14 @@ def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: s
                 contents=full_prompt,
                 config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
             )
-            if response and response.candidates:
-                for part in response.candidates[0].content.parts:
-                    if getattr(part, "inline_data", None) and part.inline_data.data:
-                        img = Image.open(io.BytesIO(part.inline_data.data)).convert("RGBA")
+            candidates = getattr(response, "candidates", None) or ()
+            for cand in candidates:
+                content = getattr(cand, "content", None)
+                parts = getattr(content, "parts", None) or ()
+                for part in parts:
+                    inline_data = getattr(part, "inline_data", None)
+                    if inline_data and getattr(inline_data, "data", None):
+                        img = Image.open(io.BytesIO(inline_data.data)).convert("RGBA")
                         return img.resize((width, height), Image.Resampling.LANCZOS)
         except Exception:
             continue
