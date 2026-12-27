@@ -205,4 +205,5 @@ if full_render_clicked and "script_data" in st.session_state:
         st.rerun()
 
     except Exception as e:
-        st.error(f"Render paused/stopped: {e} — Your completed scenes are saved in `{work_dir}`! Click Render again to resume.")
+    st.error(f"Render paused/stopped: {e}...")
+
