@@ -242,11 +242,11 @@ def generate_production_script(
             )
 
         ch_data, _ = _call_free_llm(ch_sys, f"Section {ch_idx + 1}: {outlines[ch_idx]}", g_key, q_key, p_key)
-        for sc in list(ch_data.get("scenes") or ()):
-            sc["scene_number"] = scene_counter
-            sc["chapter"] = ch_idx + 1
-            all_scenes.append(sc)
-            scene_counter += 1
+    for sc in list(ch_data.get("scenes") or ()):
+        scene["audio_path"] = final_audio_path
+        scene["duration"] = duration
+        scene["voice_used"] = primary_voice
+        scene["voice_engine"] = engine_used
+        time.sleep(0.12)
 
-    bible["scenes"] = all_scenes
-    return bible
+    return script_data
