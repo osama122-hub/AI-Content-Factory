@@ -204,7 +204,24 @@ def _apply_atmospheric_fx(base_img: Image.Image, atmosphere: str, phase: int) ->
         for rad in range(180, 30, -30):
             draw.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=(255, 210, 130, 14))
 
-    return Image.alpha_composite(canvas, fx)
+    # Reliable high-resolution atmospheric fallback (never returns a blank flat color box)
+    try:
+        keywords = re.sub(r"[^a-zA-Z0-9\s]", "", prompt).split()[:4]
+        kw_query = ",".join(keywords) if keywords else "cinematic,landscape,moody"
+        lorem_url = f"https://loremflickr.com{width}/{height}/{urllib.parse.quote(kw_query)}/all"
+        r_fb = requests.get(lorem_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+        if r_fb.status_code == 200 and "image" in r_fb.headers.get("content-type", ""):
+            return Image.open(io.BytesIO(r_fb.content)).convert("RGBA").resize((width, height), Image.Resampling.LANCZOS)
+    except Exception:
+        pass
+
+    fallback = Image.new("RGBA", (width, height), (18, 24, 38, 255))
+    draw = ImageDraw.Draw(fallback)
+    for y in range(height):
+        ratio = y / max(1, height)
+        draw.line([(0, y), (width, y)], fill=(int(18 + 28 * ratio), int(24 + 38 * ratio), int(42 + 48 * ratio), 255))
+    return fallback
+
 
 def generate_character_portraits(script_data: dict, output_dir: str, api_key: str = "", image_api_key: str = "") -> dict:
     os.makedirs(output_dir, exist_ok=True)
@@ -663,7 +680,7 @@ def generate_visual_assets_and_clips(
                     "-i", motion_bg_mp4,
                     "-f", "concat", "-safe", "0", "-i", hud_seq_txt,
                     "-i", scene["audio_path"],
-                    "-filter_complex", "[0:v][1:v]overlay=0:0:shortest=1,fps=24,format=yuv420p[vout]",
+                    "-filter_complex", "[1:v]format=rgba[hud];[0:v][hud]overlay=0:0:format=auto:shortest=1,fps=24,format=yuv420p[vout]",
                     "-map", "[vout]", "-map", "2:a",
                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
                     "-c:a", "aac", "-b:a", "192k",
