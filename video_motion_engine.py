@@ -139,14 +139,17 @@ def _fetch_clean_image(prompt: str, width: int, height: int, seed: int, api_key:
     headers = {"User-Agent": "Mozilla/5.0"}
     models = ("flux", "zimage", "turbo")
 
+    gen_host = "https://" + "gen.pollinations.ai"
+    pub_host = "https://" + "image.pollinations.ai"
+
     for attempt in range(4):
         model_name = models[attempt % len(models)]
         cur_seed = seed + (attempt * 37)
         if clean_img_key and not clean_img_key.startswith("hf_"):
             headers["Authorization"] = f"Bearer {clean_img_key}"
-            url = f"https://pollinations.ai{encoded}?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true&key={clean_img_key}"
+            url = f"{gen_host}/image/{encoded}?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true&key={clean_img_key}"
         else:
-            url = f"https://pollinations.ai{encoded}?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
+            url = f"{pub_host}/prompt/{encoded}?width={width}&height={req_h}&seed={cur_seed}&model={model_name}&nologo=true"
 
         try:
             resp = requests.get(url, headers=headers, timeout=80)
@@ -221,7 +224,3 @@ def _render_story_dialogue_hud(bg_img: Image.Image, script_data: dict, scene: di
     box_y2 = h - int(h * (0.06 if is_vertical else 0.05))
     box_y1 = box_y2 - box_h
     box_x1, box_x2 = box_margin_x, w - box_margin_x
-
-    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    odraw = ImageDraw.Draw(overlay)
-
