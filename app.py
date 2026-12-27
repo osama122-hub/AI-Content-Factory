@@ -77,7 +77,6 @@ with st.sidebar:
         groq_api_key = st.text_input("Groq Key", value=os.environ.get("GROQ_API_KEY", ""), type="password")
         image_api_key = st.text_input("Pollinations / HF Token", value=os.environ.get("IMAGE_API_KEY", ""), type="password")
 
-# Presets
 p1, p2, p3, p4 = st.columns(4)
 with p1:
     if st.button("🎬 YouTube Story Preset", use_container_width=True):
@@ -104,7 +103,6 @@ with c_plan:
 with c_render:
     full_render_clicked = st.button("🚀 2. Render Final Production", type="primary", use_container_width=True)
 
-# Step A: Generate or Update Script Blueprint
 if generate_script_clicked or (full_render_clicked and "script_data" not in st.session_state):
     if not idea.strip():
         st.warning("Please enter an idea or click a preset above.")
@@ -133,7 +131,6 @@ if generate_script_clicked or (full_render_clicked and "script_data" not in st.s
         st.error(f"Script generation failed: {e}")
         st.stop()
 
-# Interactive Storyboard / Slide Editor before rendering
 if "script_data" in st.session_state:
     sd = st.session_state["script_data"]
     with st.expander(f"✏️ Storyboard & Script Editor ({len(sd.get('scenes', []))} Scenes/Slides — Edit Before Rendering)", expanded=not full_render_clicked):
@@ -161,7 +158,6 @@ if "script_data" in st.session_state:
                 sc["dialogue"] = st.text_area("Spoken Line / Narration", value=sc.get("dialogue", ""), height=65, key=f"dl_{idx}")
             st.divider()
 
-# Step B: Render Voices, Visuals & Final Video / LinkedIn Deck
 if full_render_clicked and "script_data" in st.session_state:
     sd = st.session_state["script_data"]
     work_dir = st.session_state.get("work_dir") or _get_project_dir(sd.get("title", "production"))
@@ -207,4 +203,7 @@ if full_render_clicked and "script_data" in st.session_state:
         st.session_state["script_data"] = sd
         st.session_state["final_output"] = final_out
         st.rerun()
+
+    except Exception as e:
+        st.error(f"Render paused/stopped: {e} — Your completed scenes are saved in `{work_dir}`! Click Render again to resume.")
 
