@@ -178,13 +178,16 @@ def generate_character_portraits(script_data: dict, output_dir: str, api_key: st
         script_data["portrait_images"] = {}
         return script_data
 
-    characters = script_data.get("characters") or {}
-    style_prefix = script_data.get("style_prefix", "Vibrant 3D Pixar-style animation")
+    raw_chars = script_data.get("characters")
+    characters = raw_chars if isinstance(raw_chars, dict) else {}
+    style_prefix = script_data.get("style_prefix") or "Vibrant 3D Pixar-style animation"
     base_seed = script_data.get("master_seed") or random.randint(10000, 89999)
     script_data["master_seed"] = base_seed
 
     needed_pairs = set()
     for sc in script_data.get("scenes") or ():
+        if not isinstance(sc, dict):
+            continue
         sp = (sc.get("active_speaker") or "").strip()
         if sp in characters and sp.lower() != "narrator":
             expr = (sc.get("portrait_expression") or "neutral").lower()
@@ -194,7 +197,7 @@ def generate_character_portraits(script_data: dict, output_dir: str, api_key: st
 
     portraits = {}
     for idx, (char_name, expr) in enumerate(sorted(needed_pairs)):
-        char_desc = characters.get(char_name, "")
+        char_desc = str(characters.get(char_name) or "")
         safe_name = re.sub(r"[^a-z0-9_]", "_", char_name.lower())
         p_path = os.path.join(output_dir, f"avatar_{safe_name}_{expr}.png")
         if not os.path.exists(p_path):
