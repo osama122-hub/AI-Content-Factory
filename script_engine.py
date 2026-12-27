@@ -36,14 +36,16 @@ PORTAL_MODES = {
 
 
 def _clean_json(raw_text: str) -> dict:
-    cleaned = re.sub(r"^```json\s*|\s*```$", "", raw_text.strip(), flags=re.MULTILINE).strip()
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", cleaned).strip()
     s, e = cleaned.find("{"), cleaned.rfind("}")
     if s != -1 and e != -1:
         cleaned = cleaned[s : e + 1]
     return json.loads(cleaned)
 
 
-def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq_key: str = "", img_key: str = "") -> tuple[dict, str]:
+def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq_key: str = "", img_key: str = "") -> tuple:
     errors = list()
     if gemini_key:
         client = genai.Client(api_key=gemini_key)
@@ -67,7 +69,7 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
 
     if groq_key:
         try:
-            g_url = "https://" + "https://groq.com"
+            g_url = "https://" + "https://groq.com" + "/openai/v1/chat/completions"
             r = requests.post(
                 g_url,
                 headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
@@ -86,10 +88,10 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
             errors.append(f"Groq: {str(e)[:80]}")
 
     if img_key and not img_key.startswith("hf_"):
-        p_url = "https://" + "gen.pollinations.ai/v1/chat/completions"
+        p_url = "https://" + "gen.pollinations.ai" + "/v1/chat/completions"
         p_headers = {"Authorization": f"Bearer {img_key}", "Content-Type": "application/json"}
     else:
-        p_url = "https://" + "text.pollinations.ai/"
+        p_url = "https://" + "text.pollinations.ai" + "/"
         p_headers = {"Content-Type": "application/json"}
 
     for attempt in range(3):
