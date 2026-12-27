@@ -826,7 +826,7 @@ def _fetch_wikimedia_scenic_photo(keywords: str, width: int, height: int):
     return None
 
 def _render_procedural_scenic_landscape(width: int, height: int, seed: int, mood: str) -> Image.Image:
-    """Rich multi-layered atmospheric horizon & light rays fallback so a frame is never flat or blank."""
+    # Rich multi-layered atmospheric horizon & light rays fallback so a frame is never flat or blank.
     rng = random.Random(seed)
     palettes = {
         "emotional": ((16, 24, 48), (64, 52, 92), (235, 155, 110)),
