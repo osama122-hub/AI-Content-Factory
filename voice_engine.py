@@ -170,7 +170,7 @@ def _shape_emotional_performance(raw_text: str, emotion: str, language: str) -> 
     shaped_segments = list()
     for chunk in raw_chunks:
         clean_chunk = re.sub(r"\*[^*]+\*", "", chunk).strip()
-        if not clean_chunk:
+        if not clean_chunk or not re.search(r"[a-zA-Z0-9\u0600-\u06FF\u0900-\u097F]", clean_chunk):
             continue
         seg_emo = emotion
         if any(w in clean_chunk.lower() for w in ("ha-ha", "haha", "hehe")):
@@ -217,6 +217,14 @@ def _synthesize_segment_resilient(
             time.sleep(0.35 + attempt * 0.35)
 
     # Cloud-safe gTTS fallback with FFmpeg pitch & tempo emotion shaping
+    if not re.search(r"[a-zA-Z0-9\u0600-\u06FF\u0900-\u097F]", text or ""):
+        subprocess.run(
+            ("ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "0.5", "-c:a", "libmp3lame", out_path),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return "Pause Segment"
+
     raw_gtts = out_path + ".gtts.mp3"
     gtts_lang = "ur" if language == "Urdu" else ("hi" if language == "Hindi" else "en")
     gtts_tld = "co.in" if language == "Hindi" else ("co.uk" if gender == "male" else "com")
