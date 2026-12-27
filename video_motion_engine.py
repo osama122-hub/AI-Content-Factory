@@ -368,7 +368,7 @@ def _render_story_dialogue_hud(
         cur_y += line_step
 
     comp = Image.alpha_composite(canvas, overlay)
-    return comp if bg_img.mode == "RGBA" and bg_img.getpixel((0, 0))[3] == 0 else comp.convert("RGB")
+    return comp if is_transparent_hud else comp.convert("RGB")
 
 def _render_editorial_table_card(
     visual_img: Image.Image,
