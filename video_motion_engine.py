@@ -8,6 +8,7 @@ import time
 import urllib.parse
 import arabic_reshaper
 from bidi.algorithm import get_display
+import numpy as np
 import requests
 from PIL import Image, ImageDraw, ImageFont
 from google import genai
@@ -36,7 +37,6 @@ EXPRESSION_PROMPTS = {
     "intense": "dramatic determined serious expression, furrowed brows",
 }
 
-
 def get_resolution(aspect_ratio: str) -> tuple:
     if aspect_ratio == "9:16":
         return (720, 1280)
@@ -44,9 +44,8 @@ def get_resolution(aspect_ratio: str) -> tuple:
         return (1080, 1080)
     return (1280, 720)
 
-
 def _shape_text(text: str, language: str = "English") -> str:
-    clean = re.sub(r"\([^)]+\)|\*[^*]+\*", "", str(text or "")).strip()
+    clean = re.sub(r"\([^)]+\)|\[[^\]]+\]|\*[^*]+\*", "", str(text or "")).strip()
     if not clean:
         return ""
     if language == "Urdu" or any("\u0600" <= ch <= "\u06FF" for ch in clean):
@@ -56,7 +55,6 @@ def _shape_text(text: str, language: str = "English") -> str:
         except Exception:
             return clean
     return clean
-
 
 def _load_font(size: int, bold: bool = False, language: str = "English") -> ImageFont.FreeTypeFont:
     if language == "Urdu":
@@ -85,7 +83,6 @@ def _load_font(size: int, bold: bool = False, language: str = "English") -> Imag
                 pass
     return ImageFont.load_default()
 
-
 def _generate_via_huggingface(prompt: str, width: int, height: int, hf_token: str):
     clean_token = (hf_token or "").strip().strip("'\"")
     if not clean_token or not clean_token.startswith("hf_"):
@@ -99,7 +96,6 @@ def _generate_via_huggingface(prompt: str, width: int, height: int, hf_token: st
         except Exception:
             continue
     return None
-
 
 def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: str):
     if not api_key:
@@ -171,8 +167,44 @@ def _fetch_clean_image(prompt: str, width: int, height: int, seed: int, api_key:
     draw = ImageDraw.Draw(fallback)
     for y in range(height):
         ratio = y / max(1, height)
-        draw.line([(0, y), (width, y)], fill=(int(18 + 25 * ratio), int(24 + 35 * ratio), int(42 + 45 * ratio), 255))
+        draw.line([(0, y), (width, y)], fill=(int(18 + 28 * ratio), int(24 + 38 * ratio), int(42 + 48 * ratio), 255))
     return fallback
+
+def _apply_atmospheric_fx(base_img: Image.Image, atmosphere: str, phase: int) -> Image.Image:
+    """Adds procedural cinematic vignette + animated atmospheric particles (rain, dust, glow) on CPU."""
+    canvas = base_img.convert("RGBA")
+    w, h = canvas.size
+    fx = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(fx)
+
+    # Subtle dark edge vignette for cinema contrast
+    for step in range(6):
+        alpha = int(14 * (6 - step))
+        inset = step * 18
+        draw.rectangle((inset, inset, w - inset, h - inset), outline=(5, 8, 15, alpha), width=18)
+
+    rng = random.Random(9001 + phase * 131)
+    atm = (atmosphere or "none").lower().strip()
+
+    if atm == "rain":
+        for _ in range(85):
+            x = rng.randint(0, w)
+            y = rng.randint(0, h)
+            length = rng.randint(22, 46)
+            draw.line([(x, y), (x - 8, y + length)], fill=(195, 220, 255, 115), width=2)
+    elif atm == "dust":
+        for _ in range(45):
+            x = rng.randint(20, w - 20)
+            y = rng.randint(20, h - 20)
+            r = rng.randint(2, 5)
+            draw.ellipse((x - r, y - r, x + r, y + r), fill=(255, 232, 165, 110))
+    elif atm == "glow":
+        cx = int(w * (0.25 + 0.15 * phase))
+        cy = int(h * 0.22)
+        for rad in range(180, 30, -30):
+            draw.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=(255, 210, 130, 14))
+
+    return Image.alpha_composite(canvas, fx)
 
 def generate_character_portraits(script_data: dict, output_dir: str, api_key: str = "", image_api_key: str = "") -> dict:
     os.makedirs(output_dir, exist_ok=True)
@@ -212,8 +244,21 @@ def generate_character_portraits(script_data: dict, output_dir: str, api_key: st
     script_data["portrait_images"] = portraits
     return script_data
 
-def _render_story_dialogue_hud(bg_img: Image.Image, script_data: dict, scene: dict, visible_dialogue: str) -> Image.Image:
-    canvas = bg_img.convert("RGBA")
+def _render_story_dialogue_hud(
+    bg_img: Image.Image,
+    script_data: dict,
+    scene: dict,
+    word_progress_ratio: float,
+    voice_amp: float,
+    stage_idx: int,
+) -> Image.Image:
+    """
+    Renders 2.5D Story HUD:
+    - Top Hook Banner (for Instagram Reels or Chapter Opening)
+    - Voice-Synced Pulsing Character Portrait + Live Equalizer Bars
+    - Kinetic Active-Word Highlighting inside Dialogue Box
+    """
+    canvas = _apply_atmospheric_fx(bg_img, scene.get("atmosphere", "none"), stage_idx)
     w, h = canvas.size
     is_vertical = h > w
     language = script_data.get("language", "English")
@@ -223,95 +268,169 @@ def _render_story_dialogue_hud(bg_img: Image.Image, script_data: dict, scene: di
     expr = str(scene.get("portrait_expression", "neutral")).lower()
     accent = EMOTION_ACCENTS.get(emotion, EMOTION_ACCENTS["default"])
 
-    box_margin_x = int(w * (0.05 if is_vertical else 0.07))
-    box_h = int(h * (0.24 if is_vertical else 0.25))
-    box_y2 = h - int(h * (0.06 if is_vertical else 0.05))
-    box_y1 = box_y2 - box_h
-    box_x1, box_x2 = box_margin_x, w - box_margin_x
-
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     odraw = ImageDraw.Draw(overlay)
 
-    odraw.rounded_rectangle((box_x1, box_y1, box_x2, box_y2), radius=22, fill=(12, 16, 26, 224), outline=(*accent, 235), width=3)
+    # Top Hook Banner for Instagram Reels (first 3 scenes) or Chapter Title Card (YouTube)
+    scene_num = int(scene.get("scene_number", 1))
+    top_banner_text = ""
+    if is_vertical and scene_num <= 3:
+        top_banner_text = str(script_data.get("hook_banner") or script_data.get("title") or "").strip()
+    elif not is_vertical and str(scene.get("chapter_title") or "").strip():
+        top_banner_text = f"CHAPTER {scene.get('chapter', 1)}  •  {scene.get('chapter_title')}"
+
+    if top_banner_text:
+        banner_font = _load_font(22 if is_vertical else 20, bold=True, language=language)
+        shaped_banner = _shape_text(top_banner_text.upper()[:52], language)
+        b_box = odraw.textbbox((0, 0), shaped_banner, font=banner_font)
+        bw = min(w - 60, (b_box[2] - b_box[0]) + 48)
+        bx1 = (w - bw) // 2
+        by1 = 44 if is_vertical else 28
+        odraw.rounded_rectangle((bx1, by1, bx1 + bw, by1 + 48), radius=14, fill=(12, 16, 26, 220), outline=(*accent, 230), width=2)
+        odraw.text((bx1 + 24, by1 + 11), shaped_banner, font=banner_font, fill=(255, 255, 255, 255))
+
+    # Dialogue Box Geometry (Center-lower eye zone for Reels, Cinematic bottom HUD for YouTube)
+    box_margin_x = int(w * (0.05 if is_vertical else 0.07))
+    box_h = int(h * (0.25 if is_vertical else 0.25))
+    box_y2 = h - int(h * (0.14 if is_vertical else 0.05))
+    box_y1 = box_y2 - box_h
+    box_x1, box_x2 = box_margin_x, w - box_margin_x
+
+    odraw.rounded_rectangle((box_x1, box_y1, box_x2, box_y2), radius=24, fill=(10, 14, 24, 232), outline=(*accent, 245), width=3)
 
     portraits = script_data.get("portrait_images") or {}
     portrait_path = portraits.get(f"{speaker}::{expr}") or portraits.get(f"{speaker}::neutral")
-    text_left_x = box_x1 + 26
+    text_left_x = box_x1 + 28
 
     if portrait_path and os.path.exists(portrait_path):
         pad = 16
-        av_size = box_h - (pad * 2)
-        av_x = box_x1 + pad
-        av_y = box_y1 + pad
+        base_av = box_h - (pad * 2)
+        # Voice-synced scale pulse (1.00 to 1.07x) based on actual speech amplitude
+        pulse_scale = 1.0 + (0.07 * max(0.0, min(1.0, voice_amp)))
+        av_size = int(base_av * pulse_scale)
+        offset = (av_size - base_av) // 2
+        av_x = box_x1 + pad - offset
+        av_y = box_y1 + pad - offset
+
         avatar = Image.open(portrait_path).convert("RGBA").resize((av_size, av_size), Image.Resampling.LANCZOS)
-
         mask = Image.new("L", (av_size, av_size), 0)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, av_size, av_size), radius=16, fill=255)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, av_size, av_size), radius=18, fill=255)
         overlay.paste(avatar, (av_x, av_y), mask)
-        odraw.rounded_rectangle((av_x, av_y, av_x + av_size, av_y + av_size), radius=16, outline=(*accent, 255), width=3)
-        text_left_x = av_x + av_size + 22
+        odraw.rounded_rectangle((av_x, av_y, av_x + av_size, av_y + av_size), radius=18, outline=(*accent, 255), width=3)
+        text_left_x = box_x1 + pad + base_av + 24
 
+    # Speaker Name Pill + Emotion Tag + Live Equalizer Bars
     name_font = _load_font(23 if is_vertical else 25, bold=True, language=language)
     tag_font = _load_font(15 if is_vertical else 17, bold=True, language="English")
-    body_font = _load_font(23 if is_vertical else 25, bold=False, language=language)
+    body_font = _load_font(24 if is_vertical else 26, bold=True if is_vertical else False, language=language)
 
-    pill_h = 38
+    pill_h = 40
     pill_y1 = box_y1 - (pill_h // 2)
     shaped_speaker = _shape_text(speaker.upper(), language)
     name_bbox = odraw.textbbox((0, 0), shaped_speaker, font=name_font)
     pill_w = (name_bbox[2] - name_bbox[0]) + 36
     odraw.rounded_rectangle((text_left_x, pill_y1, text_left_x + pill_w, pill_y1 + pill_h), radius=12, fill=(*accent, 255))
-    odraw.text((text_left_x + 18, pill_y1 + 5), shaped_speaker, font=name_font, fill=(15, 18, 25, 255))
+    odraw.text((text_left_x + 18, pill_y1 + 6), shaped_speaker, font=name_font, fill=(15, 18, 25, 255))
+
+    # Mini animated audio waveform bars next to speaker pill
+    eq_x = text_left_x + pill_w + 14
+    bar_heights = (
+        int(8 + 18 * voice_amp),
+        int(12 + 22 * min(1.0, voice_amp * 1.2)),
+        int(6 + 16 * max(0.2, 1.0 - voice_amp * 0.5)),
+        int(10 + 20 * voice_amp),
+    )
+    for b_i, bh in enumerate(bar_heights):
+        bx = eq_x + b_i * 7
+        by_mid = pill_y1 + (pill_h // 2)
+        odraw.rounded_rectangle((bx, by_mid - bh // 2, bx + 4, by_mid + bh // 2), radius=2, fill=(*accent, 240))
 
     if emotion and emotion != "default":
-        odraw.text((text_left_x + pill_w + 16, pill_y1 + 9), f"● {emotion.upper()}", font=tag_font, fill=(*accent, 240))
+        odraw.text((eq_x + 36, pill_y1 + 10), f"{emotion.upper()}", font=tag_font, fill=(*accent, 245))
+
+    # Kinetic Word-by-Word Highlighting
+    clean_full = re.sub(r"\([^)]+\)|\[[^\]]+\]|\*[^*]+\*", "", str(scene.get("dialogue", ""))).strip()
+    words = clean_full.split()
+    active_count = max(1, int(round(len(words) * word_progress_ratio))) if words else 0
+    shown_text = " ".join(words[:active_count])
 
     avail_px = (box_x2 - 24) - text_left_x
-    avg_char_w = 12 if is_vertical else 13
-    wrap_cols = max(22, int(avail_px / avg_char_w))
-    clean_vis = re.sub(r"\([^)]+\)|\*[^*]+\*", "", visible_dialogue).strip()
-    raw_lines = textwrap.wrap(clean_vis, width=wrap_cols)[:4]
+    avg_char_w = 13 if is_vertical else 14
+    wrap_cols = max(20, int(avail_px / avg_char_w))
+    raw_lines = textwrap.wrap(shown_text, width=wrap_cols)[:4]
 
-    cur_y = box_y1 + 32
-    line_step = 32 if is_vertical else 36
-    for line in raw_lines:
+    cur_y = box_y1 + 34
+    line_step = 34 if is_vertical else 38
+    for l_idx, line in enumerate(raw_lines):
         shaped_line = _shape_text(line, language)
-        odraw.text((text_left_x, cur_y), shaped_line, font=body_font, fill=(245, 248, 255, 255))
+        text_color = (255, 255, 255, 255) if l_idx == len(raw_lines) - 1 else (205, 215, 235, 240)
+        odraw.text((text_left_x, cur_y), shaped_line, font=body_font, fill=text_color)
         cur_y += line_step
 
     return Image.alpha_composite(canvas, overlay).convert("RGB")
 
-
-def _render_table_presentation_card(visual_img: Image.Image, script_data: dict, scene: dict, slide_idx: int, total_slides: int) -> Image.Image:
+def _render_editorial_table_card(
+    visual_img: Image.Image,
+    script_data: dict,
+    scene: dict,
+    slide_idx: int,
+    total_slides: int,
+    visible_rows_count: int = 99,
+) -> Image.Image:
+    """
+    Renders high-craft Executive Editorial Infographic Cards for LinkedIn & Explainers:
+    - Clean Swiss-grid layout with crisp typography, card shadows, visual diagram, and progressive row reveal.
+    """
     w, h = get_resolution(script_data.get("aspect_ratio", "16:9"))
     is_square = (w == h)
     language = script_data.get("language", "English")
 
-    canvas = Image.new("RGBA", (w, h), (13, 18, 30, 255))
+    # Modern Executive Off-White / Slate Theme for LinkedIn 1:1, Deep Navy Slate for 16:9 Explainer
+    if is_square:
+        bg_main = (248, 250, 252, 255)
+        card_bg = (255, 255, 255, 255)
+        card_border = (203, 213, 225, 255)
+        header_bg = (15, 23, 42, 255)
+        accent = (37, 99, 235, 255)
+        row_alt = (241, 245, 249, 255)
+        text_primary = (15, 23, 42, 255)
+        text_muted = (51, 65, 85, 255)
+    else:
+        bg_main = (11, 17, 30, 255)
+        card_bg = (20, 29, 48, 255)
+        card_border = (51, 65, 85, 255)
+        header_bg = (30, 58, 138, 255)
+        accent = (56, 189, 248, 255)
+        row_alt = (26, 38, 62, 255)
+        text_primary = (248, 250, 252, 255)
+        text_muted = (203, 213, 225, 255)
+
+    canvas = Image.new("RGBA", (w, h), bg_main)
     draw = ImageDraw.Draw(canvas)
 
     pad = 44 if is_square else 40
-    header_h = 110 if is_square else 95
-    draw.rectangle((0, 0, w, header_h), fill=(20, 28, 46, 255))
-    draw.line([(0, header_h), (w, header_h)], fill=(56, 189, 248, 255), width=3)
+    top_bar_h = 122 if is_square else 102
+    draw.rectangle((0, 0, w, top_bar_h), fill=header_bg)
+    draw.rectangle((0, top_bar_h, w, top_bar_h + 5), fill=accent)
 
-    badge_font = _load_font(18, bold=True, language="English")
+    badge_font = _load_font(17, bold=True, language="English")
     title_font = _load_font(30 if is_square else 32, bold=True, language=language)
+    sec_tag = str(scene.get("chapter_title") or "EXECUTIVE BRIEF").upper()
     headline = _shape_text(scene.get("headline") or f"Key Insight #{slide_idx}", language)
 
-    draw.text((pad, 18), f"SLIDE {slide_idx:02d} / {total_slides:02d}  •  {script_data.get('title', 'Visual Brief').upper()[:42]}", font=badge_font, fill=(56, 189, 248, 255))
-    draw.text((pad, 46), headline[:48], font=title_font, fill=(248, 250, 252, 255))
+    draw.text((pad, 18), f"0{slide_idx} / 0{total_slides}  •  {sec_tag[:34]}", font=badge_font, fill=(125, 211, 252, 255))
+    draw.text((pad, 48), headline[:48], font=title_font, fill=(255, 255, 255, 255))
 
-    content_y1 = header_h + 26
-    content_y2 = h - 78
+    content_y1 = top_bar_h + 26
+    content_y2 = h - 82
 
     if is_square:
-        vis_h = int((content_y2 - content_y1) * 0.42)
+        vis_h = int((content_y2 - content_y1) * 0.40)
         vis_w = w - (pad * 2)
         vis_resized = visual_img.convert("RGBA").resize((vis_w, vis_h), Image.Resampling.LANCZOS)
         canvas.paste(vis_resized, (pad, content_y1))
-        draw.rectangle((pad, content_y1, pad + vis_w, content_y1 + vis_h), outline=(51, 65, 85, 255), width=2)
-        tbl_x1, tbl_y1 = pad, content_y1 + vis_h + 22
+        draw.rounded_rectangle((pad, content_y1, pad + vis_w, content_y1 + vis_h), radius=14, outline=card_border, width=3)
+        tbl_x1, tbl_y1 = pad, content_y1 + vis_h + 20
         tbl_x2, tbl_y2 = w - pad, content_y2
     else:
         mid_x = int(w * 0.43)
@@ -319,46 +438,73 @@ def _render_table_presentation_card(visual_img: Image.Image, script_data: dict, 
         vis_h = content_y2 - content_y1
         vis_resized = visual_img.convert("RGBA").resize((vis_w, vis_h), Image.Resampling.LANCZOS)
         canvas.paste(vis_resized, (pad, content_y1))
-        draw.rectangle((pad, content_y1, pad + vis_w, content_y1 + vis_h), outline=(51, 65, 85, 255), width=2)
-        tbl_x1, tbl_y1 = mid_x + 12, content_y1
+        draw.rounded_rectangle((pad, content_y1, pad + vis_w, content_y1 + vis_h), radius=14, outline=card_border, width=3)
+        tbl_x1, tbl_y1 = mid_x + 14, content_y1
         tbl_x2, tbl_y2 = w - pad, content_y2
 
-    headers = list(scene.get("table_headers") or ("Metric / Aspect", "Key Details"))[:3]
-    rows = list(scene.get("table_rows") or (("Core Concept", scene.get("dialogue", "Structured overview")[:40]),))[:4]
-    num_cols = max(1, len(headers))
-    num_rows = len(rows) + 1
+    headers = list(scene.get("table_headers") or ("Metric / Dimension", "Strategic Impact"))[:3]
+    all_rows = list(scene.get("table_rows") or (("Core Driver", scene.get("dialogue", "Structured insight")[:40]),))[:4]
+    shown_rows = all_rows[:max(1, visible_rows_count)]
 
+    num_cols = max(1, len(headers))
+    max_total_rows = len(all_rows) + 1
     tbl_w = tbl_x2 - tbl_x1
     tbl_h = tbl_y2 - tbl_y1
     col_w = tbl_w // num_cols
-    row_h = min(84, tbl_h // max(2, num_rows))
+    row_h = min(88, tbl_h // max(2, max_total_rows))
 
     th_font = _load_font(20, bold=True, language=language)
     td_font = _load_font(18, bold=False, language=language)
 
-    draw.rounded_rectangle((tbl_x1, tbl_y1, tbl_x2, tbl_y1 + row_h), radius=10, fill=(30, 58, 138, 255))
+    # Table Header
+    draw.rounded_rectangle((tbl_x1, tbl_y1, tbl_x2, tbl_y1 + row_h - 4), radius=12, fill=header_bg)
     for c_idx, h_text in enumerate(headers):
-        cx = tbl_x1 + (c_idx * col_w) + 14
-        draw.text((cx, tbl_y1 + (row_h // 2) - 11), _shape_text(str(h_text)[:24], language), font=th_font, fill=(255, 255, 255, 255))
+        cx = tbl_x1 + (c_idx * col_w) + 16
+        draw.text((cx, tbl_y1 + (row_h // 2) - 12), _shape_text(str(h_text)[:24], language), font=th_font, fill=(255, 255, 255, 255))
 
-    for r_idx, row in enumerate(rows):
+    # Progressive Table Rows
+    for r_idx, row in enumerate(shown_rows):
         ry = tbl_y1 + ((r_idx + 1) * row_h)
-        bg_col = (22, 30, 48, 255) if r_idx % 2 == 0 else (28, 38, 60, 255)
-        draw.rectangle((tbl_x1, ry, tbl_x2, ry + row_h - 4), fill=bg_col, outline=(51, 65, 85, 255), width=1)
+        is_newest = (r_idx == len(shown_rows) - 1) and (visible_rows_count < len(all_rows))
+        r_fill = card_bg if r_idx % 2 == 0 else row_alt
+        r_outline = accent if is_newest else card_border
+        draw.rounded_rectangle((tbl_x1, ry, tbl_x2, ry + row_h - 6), radius=10, fill=r_fill, outline=r_outline, width=2 if is_newest else 1)
+
         for c_idx in range(num_cols):
             cell_val = str(row[c_idx]) if c_idx < len(row) else "—"
-            cx = tbl_x1 + (c_idx * col_w) + 14
+            cx = tbl_x1 + (c_idx * col_w) + 16
             wrapped_cell = textwrap.fill(cell_val, width=max(12, col_w // 12))
             shaped_cell = "\n".join(_shape_text(ln, language) for ln in wrapped_cell.splitlines())
-            draw.text((cx, ry + 12), shaped_cell, font=td_font, fill=(226, 232, 240, 255))
+            c_color = text_primary if c_idx == 0 else text_muted
+            draw.text((cx, ry + 13), shaped_cell, font=td_font, fill=c_color)
 
+    # Takeaway Footer Bar
     takeaway = _shape_text(scene.get("key_takeaway") or script_data.get("synopsis", "")[:80], language)
     foot_font = _load_font(19, bold=True, language=language)
-    draw.rectangle((0, h - 58, w, h), fill=(15, 23, 42, 255))
-    draw.text((pad, h - 41), f"💡 {takeaway[:78]}", font=foot_font, fill=(52, 211, 153, 255))
+    draw.rectangle((0, h - 62, w, h), fill=header_bg)
+    draw.text((pad, h - 43), f"KEY TAKEAWAY:  {takeaway[:74]}", font=foot_font, fill=(110, 231, 183, 255))
 
     return canvas.convert("RGB")
 
+def _build_camera_vf(camera_move: str, width: int, height: int, total_frames: int) -> str:
+    move = (camera_move or "push_in").lower().strip()
+    if move == "pan_right":
+        z_expr = "1.06"
+        x_expr = f"(iw-iw/zoom)*(on/{max(1, total_frames)})"
+        y_expr = "ih/2-(ih/zoom/2)"
+    elif move == "pan_left":
+        z_expr = "1.06"
+        x_expr = f"(iw-iw/zoom)*(1 - on/{max(1, total_frames)})"
+        y_expr = "ih/2-(ih/zoom/2)"
+    elif move == "dramatic_shake":
+        z_expr = "1.07"
+        x_expr = "iw/2-(iw/zoom/2)+6*sin(on*0.9)"
+        y_expr = "ih/2-(ih/zoom/2)+4*cos(on*1.1)"
+    else:
+        z_expr = "min(zoom+0.0009,1.08)"
+        x_expr = "iw/2-(iw/zoom/2)"
+        y_expr = "ih/2-(ih/zoom/2)"
+    return f"scale={int(width*1.12)}:{int(height*1.12)},zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={total_frames}:s={width}x{height}:fps=24,format=yuv420p"
 
 def generate_visual_assets_and_clips(
     script_data: dict,
@@ -368,117 +514,67 @@ def generate_visual_assets_and_clips(
     progress_callback=None,
 ) -> dict:
     os.makedirs(output_dir, exist_ok=True)
-    scenes = list(script_data.get("scenes") or ())
+    scenes = [s for s in (script_data.get("scenes") or ()) if isinstance(s, dict)]
     width, height = get_resolution(script_data.get("aspect_ratio", "16:9"))
-    style_prefix = script_data.get("style_prefix", "Cinematic illustration")
-    lighting_lock = script_data.get("lighting_lock", "cinematic lighting")
+    style_prefix = script_data.get("style_prefix") or "Cinematic illustration"
+    lighting_lock = script_data.get("lighting_lock") or "cinematic lighting"
     base_seed = script_data.get("master_seed") or random.randint(10000, 89999)
     is_static = script_data.get("is_static", False)
     is_explainer = script_data.get("is_explainer", False)
 
     location_cache = {}
     slide_paths = list()
+    verified_clips = 0
 
     for idx, scene in enumerate(scenes):
         scene_num = scene["scene_number"]
-        if not scene.get("audio_path"):
-            scene["audio_path"] = os.path.join(output_dir, f"scene_{scene_num:03d}_voice.mp3")
-        if not os.path.exists(scene["audio_path"]) and not is_static:
-            subprocess.run(("ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "3.0", "-c:a", "libmp3lame", scene["audio_path"]), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
         clip_path = os.path.join(output_dir, f"scene_{scene_num:03d}_clip.mp4")
         frame_path = os.path.join(output_dir, f"frame_{scene_num:03d}.png")
 
-        if is_static and os.path.exists(frame_path):
+        if not scene.get("audio_path"):
+            scene["audio_path"] = os.path.join(output_dir, f"scene_{scene_num:03d}_voice.mp3")
+        if not os.path.exists(scene["audio_path"]) and not is_static:
+            subprocess.run(
+                ("ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "3.0", "-c:a", "libmp3lame", scene["audio_path"]),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+        if is_static and os.path.exists(frame_path) and os.path.getsize(frame_path) > 5000:
             slide_paths.append(frame_path)
+            verified_clips += 1
             continue
         if not is_static and os.path.exists(clip_path) and os.path.getsize(clip_path) > 15000:
             scene["video_clip_path"] = clip_path
             slide_paths.append(frame_path)
+            verified_clips += 1
             continue
 
         if progress_callback:
-            label = "Designing LinkedIn Slide" if is_static else "Rendering Scene"
+            label = "Designing LinkedIn Slide" if is_static else "Animating Scene"
             progress_callback(idx, len(scenes), f"{label} {scene_num}/{len(scenes)}...")
 
         loc_id = (scene.get("location_id") or f"scene_{scene_num}").strip()
         if loc_id in location_cache:
             bg_img = location_cache[loc_id].copy()
             if scene_num % 2 == 0:
-                margin_x, margin_y = int(width * 0.04), int(height * 0.04)
-                bg_img = bg_img.crop((margin_x, margin_y, width - margin_x, height - margin_y)).resize((width, height), Image.Resampling.LANCZOS)
+                mx, my = int(width * 0.04), int(height * 0.04)
+                bg_img = bg_img.crop((mx, my, width - mx, height - my)).resize((width, height), Image.Resampling.LANCZOS)
         else:
             raw_prompt = scene.get("background_prompt") or scene.get("dialogue") or "cinematic scenery"
             full_prompt = f"{style_prefix}, {raw_prompt}, {lighting_lock}, high detail, zero text, no words, no watermark"
             bg_img = _fetch_clean_image(full_prompt, width, height, seed=base_seed + (scene_num * 53), api_key=api_key, image_api_key=image_api_key)
             location_cache[loc_id] = bg_img.copy()
 
+        duration = float(scene.get("duration", 3.2))
+        total_frames = max(int(duration * 24), 24)
+        cam_vf = _build_camera_vf(scene.get("camera_move", "push_in"), width, height, total_frames)
+
         if is_explainer or is_static:
-            final_frame = _render_table_presentation_card(bg_img, script_data, scene, scene_num, len(scenes))
+            all_rows = list(scene.get("table_rows") or (("Key Point", "Overview"),))[:4]
+            final_frame = _render_editorial_table_card(bg_img, script_data, scene, scene_num, len(scenes), visible_rows_count=len(all_rows))
             final_frame.save(frame_path, format="PNG")
             scene["frame_path"] = frame_path
             slide_paths.append(frame_path)
 
             if not is_static:
-                duration = float(scene.get("duration", 3.2))
-                total_frames = max(int(duration * 24), 24)
-                zoom_expr = "min(zoom+0.0006,1.04)" if scene_num % 2 == 1 else "if(lte(zoom,1.0),1.04,max(1.001,zoom-0.0006))"
-                vf = f"scale={int(width*1.08)}:{int(height*1.08)},zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={width}x{height}:fps=24,format=yuv420p"
-                subprocess.run(
-                    ("ffmpeg", "-y", "-threads", "2", "-loop", "1", "-i", frame_path, "-i", scene["audio_path"], "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-c:a", "aac", "-b:a", "192k", "-t", str(duration), clip_path),
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=True,
-                )
-                scene["video_clip_path"] = clip_path
-        else:
-            full_dialogue = str(scene.get("dialogue", "")).strip()
-            words = full_dialogue.split()
-            duration = float(scene.get("duration", 3.2))
-
-            if len(words) >= 6:
-                cuts = (max(2, len(words) // 3), max(4, (2 * len(words)) // 3), len(words))
-                stage_texts = tuple(" ".join(words[:c]) for c in cuts)
-                stage_weights = (0.32, 0.33, 0.35)
-            else:
-                stage_texts = (full_dialogue,)
-                stage_weights = (1.0,)
-
-            stage_files = list()
-            for st_idx, (st_text, st_w) in enumerate(zip(stage_texts, stage_weights)):
-                st_img = _render_story_dialogue_hud(bg_img, script_data, scene, st_text)
-                st_png = os.path.join(output_dir, f"frame_{scene_num:03d}_st{st_idx}.png")
-                st_img.save(st_png, format="PNG")
-                stage_files.append((st_png, max(0.3, duration * st_w)))
-                if st_idx == len(stage_texts) - 1:
-                    st_img.save(frame_path, format="PNG")
-
-            scene["frame_path"] = frame_path
-            slide_paths.append(frame_path)
-
-            concat_img_txt = os.path.join(output_dir, f"img_seq_{scene_num:03d}.txt")
-            with open(concat_img_txt, "w", encoding="utf-8") as f:
-                for p_png, p_dur in stage_files:
-                    f.write(f"file '{os.path.abspath(p_png).replace(chr(92), '/')}'\n")
-                    f.write(f"duration {p_dur:.3f}\n")
-                f.write(f"file '{os.path.abspath(stage_files[-1][0]).replace(chr(92), '/')}'\n")
-
-            subprocess.run(
-                (
-                    "ffmpeg", "-y", "-threads", "2",
-                    "-f", "concat", "-safe", "0", "-i", concat_img_txt,
-                    "-i", scene["audio_path"],
-                    "-vf", "fps=24,format=yuv420p",
-                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
-                    "-c:a", "aac", "-b:a", "192k",
-                    "-t", str(duration),
-                    clip_path,
-                ),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-            )
-            scene["video_clip_path"] = clip_path
-
-    script_data["slide_paths"] = slide_paths
-    return script_data
