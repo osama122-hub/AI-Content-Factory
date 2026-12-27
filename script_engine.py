@@ -44,7 +44,7 @@ def _clean_json(raw_text: str) -> dict:
 
 
 def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq_key: str = "", img_key: str = "") -> tuple[dict, str]:
-    errors = []
+    errors = list()
     if gemini_key:
         client = genai.Client(api_key=gemini_key)
         for m in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
@@ -67,7 +67,7 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
 
     if groq_key:
         try:
-            g_url = "https://" + "api.groq.com/openai/v1/chat/completions"
+            g_url = "https://" + "https://groq.com"
             r = requests.post(
                 g_url,
                 headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
@@ -160,11 +160,11 @@ def generate_production_script(
     bible["aspect_ratio"] = aspect_ratio
     bible["script_engine_used"] = engine_name
 
-    outlines = list(bible.get("chapter_outlines") or [])
+    outlines = list(bible.get("chapter_outlines") or ())
     while len(outlines) < chapters:
         outlines.append(f"Part {len(outlines) + 1}: {idea}")
 
-    all_scenes = []
+    all_scenes = list()
     scene_counter = 1
 
     for ch_idx in range(chapters):
