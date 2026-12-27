@@ -67,8 +67,9 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
 
     if groq_key:
         try:
+            g_url = "https://" + "api.groq.com/openai/v1/chat/completions"
             r = requests.post(
-                "https://groq.com",
+                g_url,
                 headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
                 json={
                     "model": "llama-3.3-70b-versatile",
@@ -85,10 +86,10 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
             errors.append(f"Groq: {str(e)[:80]}")
 
     if img_key and not img_key.startswith("hf_"):
-        p_url = "https://pollinations.ai"
+        p_url = "https://" + "gen.pollinations.ai/v1/chat/completions"
         p_headers = {"Authorization": f"Bearer {img_key}", "Content-Type": "application/json"}
     else:
-        p_url = "https://pollinations.ai"
+        p_url = "https://" + "text.pollinations.ai/"
         p_headers = {"Content-Type": "application/json"}
 
     for attempt in range(3):
@@ -197,4 +198,3 @@ def generate_production_script(
                 '"location_id" (string like "loc_01", "loc_02"), '
                 '"active_speaker" (exact character name from Characters dict, or "Narrator"), '
                 '"gender" ("male" or "female"), '
-                '"emotion" (MUST pick strongest match: "laughing", "giggling", "crying", "heartbroken", "excited", "angry", "dramatic", "urgent", "cheerful", "calm", "whisper"), '
