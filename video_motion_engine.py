@@ -579,3 +579,108 @@ def generate_visual_assets_and_clips(
             slide_paths.append(frame_path)
 
             if not is_static:
+                num_stages = max(1, len(all_rows))
+                stage_files = list()
+                for r_step in range(1, num_stages + 1):
+                    st_img = _render_editorial_table_card(bg_img, script_data, scene, scene_num, len(scenes), visible_rows_count=r_step)
+                    st_png = os.path.join(output_dir, f"frame_{scene_num:03d}_row{r_step}.png")
+                    st_img.save(st_png, format="PNG")
+                    stage_files.append((st_png, max(0.4, duration / num_stages)))
+
+                concat_txt = os.path.join(output_dir, f"img_seq_{scene_num:03d}.txt")
+                with open(concat_txt, "w", encoding="utf-8") as f:
+                    for p_png, p_dur in stage_files:
+                        f.write(f"file '{os.path.abspath(p_png).replace(chr(92), '/')}'\n")
+                        f.write(f"duration {p_dur:.3f}\n")
+                    f.write(f"file '{os.path.abspath(stage_files[-1][0]).replace(chr(92), '/')}'\n")
+
+                subprocess.run(
+                    (
+                        "ffmpeg", "-y", "-threads", "2",
+                        "-f", "concat", "-safe", "0", "-i", concat_txt,
+                        "-i", scene["audio_path"],
+                        "-vf", "fps=24,format=yuv420p",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+                        "-c:a", "aac", "-b:a", "192k",
+                        "-t", str(duration),
+                        clip_path,
+                    ),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                )
+                scene["video_clip_path"] = clip_path
+                verified_clips += 1
+        else:
+            raw_bg_png = os.path.join(output_dir, f"raw_bg_{scene_num:03d}.png")
+            bg_img.convert("RGB").save(raw_bg_png, format="PNG")
+            motion_bg_mp4 = os.path.join(output_dir, f"motion_bg_{scene_num:03d}.mp4")
+
+            subprocess.run(
+                (
+                    "ffmpeg", "-y", "-threads", "2",
+                    "-loop", "1", "-i", raw_bg_png,
+                    "-vf", cam_vf,
+                    "-t", str(duration),
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
+                    motion_bg_mp4,
+                ),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
+
+            env = list(scene.get("speech_envelope") or (0.4, 0.8, 0.5, 0.7))
+            ratios = (0.28, 0.54, 0.80, 1.00)
+            hud_files = list()
+
+            for st_idx, rat in enumerate(ratios):
+                env_idx = min(len(env) - 1, int(rat * (len(env) - 1)))
+                amp = float(env[env_idx])
+                transparent_base = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+                hud_only = _render_story_dialogue_hud(transparent_base, script_data, scene, rat, amp, st_idx)
+                hud_png = os.path.join(output_dir, f"hud_{scene_num:03d}_st{st_idx}.png")
+                hud_only.save(hud_png, format="PNG")
+                hud_files.append((hud_png, max(0.3, duration * 0.25)))
+
+                if st_idx == len(ratios) - 1:
+                    preview_comp = _render_story_dialogue_hud(bg_img, script_data, scene, 1.0, 0.7, st_idx)
+                    preview_comp.save(frame_path, format="PNG")
+
+            scene["frame_path"] = frame_path
+            slide_paths.append(frame_path)
+
+            hud_seq_txt = os.path.join(output_dir, f"hud_seq_{scene_num:03d}.txt")
+            with open(hud_seq_txt, "w", encoding="utf-8") as f:
+                for p_png, p_dur in hud_files:
+                    f.write(f"file '{os.path.abspath(p_png).replace(chr(92), '/')}'\n")
+                    f.write(f"duration {p_dur:.3f}\n")
+                f.write(f"file '{os.path.abspath(hud_files[-1][0]).replace(chr(92), '/')}'\n")
+
+            subprocess.run(
+                (
+                    "ffmpeg", "-y", "-threads", "2",
+                    "-i", motion_bg_mp4,
+                    "-f", "concat", "-safe", "0", "-i", hud_seq_txt,
+                    "-i", scene["audio_path"],
+                    "-filter_complex", "[0:v][1:v]overlay=0:0:shortest=1,fps=24,format=yuv420p[vout]",
+                    "-map", "[vout]", "-map", "2:a",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+                    "-c:a", "aac", "-b:a", "192k",
+                    "-t", str(duration),
+                    clip_path,
+                ),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
+            scene["video_clip_path"] = clip_path
+            verified_clips += 1
+
+    script_data["slide_paths"] = slide_paths
+    script_data["visual_qa"] = {
+        "passed": verified_clips == len(scenes) and len(scenes) > 0,
+        "verified_visuals": verified_clips,
+        "total_expected": len(scenes),
+    }
+    return script_data
