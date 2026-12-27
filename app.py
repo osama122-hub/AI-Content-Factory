@@ -189,22 +189,61 @@ if full_render_clicked and "script_data" in st.session_state:
         )
 
         prog.progress(84, text="✂️ Stage 3/3: Mastering sidechain audio & packaging final output...")
-        final_out = assemble_final_movie(
-            sd,
-            work_dir,
-            add_music=add_music,
-            progress_callback=lambda i, t, m: log_area.info(f"🎵 {m}"),
-        )
+# Check both session_state and disk for the rendered final output
+saved_work_dir = st.session_state.get("work_dir", "")
+disk_mp4 = os.path.join(saved_work_dir, "final_production.mp4") if saved_work_dir else ""
+disk_zip = os.path.join(saved_work_dir, "linkedin_visual_carousel.zip") if saved_work_dir else ""
 
-        with open(os.path.join(work_dir, "script_checkpoint.json"), "w", encoding="utf-8") as jf:
-            json.dump(sd, jf, indent=2)
+active_output = st.session_state.get("final_output")
+if not active_output or not os.path.exists(active_output):
+    if disk_mp4 and os.path.exists(disk_mp4):
+        active_output = disk_mp4
+    elif disk_zip and os.path.exists(disk_zip):
+        active_output = disk_zip
 
-        prog.progress(100, text="🎉 Production Ready!")
-        st.session_state["script_data"] = sd
-        st.session_state["final_output"] = final_out
-        st.rerun()
+if active_output and os.path.exists(active_output) and "script_data" in st.session_state:
+    sd = st.session_state["script_data"]
+    st.divider()
 
-    except Exception as e:
-        import traceback
-        st.error(f"Render paused/stopped: {e}")
-        st.code(traceback.format_exc())
+    if sd.get("is_static") or active_output.endswith(".zip"):
+        st.success(f"💼 LinkedIn Visual Carousel Ready: **{sd.get('title', 'Visual Deck')}**")
+        with open(active_output, "rb") as zf:
+            st.download_button(
+                "⬇️ Download All LinkedIn Visual Slides (ZIP)",
+                data=zf,
+                file_name=f"{sd.get('title', 'linkedin_deck').replace(' ', '_').lower()}.zip",
+                mime="application/zip",
+                type="primary",
+                use_container_width=True,
+            )
+        slides = sd.get("slide_paths") or ()
+        cols = st.columns(min(3, max(1, len(slides))))
+        for i, p in enumerate(slides):
+            if os.path.exists(p):
+                with cols[i % len(cols)]:
+                    st.image(p, caption=f"Slide {i + 1}", use_container_width=True)
+    else:
+        file_mb = os.path.getsize(active_output) / (1024 * 1024)
+        st.success(f"🎉 Complete Video Ready: **{sd.get('title', 'Production')}** ({file_mb:.1f} MB)")
+        v_col, m_col = st.columns((3, 2))
+        with v_col:
+            st.video(active_output)
+            with open(active_output, "rb") as vf:
+                st.download_button(
+                    "⬇️ Download Complete MP4",
+                    data=vf,
+                    file_name=f"{sd.get('title', 'ai_production').replace(' ', '_').lower()}.mp4",
+                    mime="video/mp4",
+                    type="primary",
+                    use_container_width=True,
+                )
+        with m_col:
+            st.markdown(f"**Mode:** {sd.get('portal_mode', '')}")
+            st.markdown(f"**Synopsis:** {sd.get('synopsis', '')}")
+            st.download_button(
+                "📄 Download Full Script Manifest (JSON)",
+                data=json.dumps(sd, indent=2),
+                file_name="script_manifest.json",
+                mime="application/json",
+                use_container_width=True,
+            )
