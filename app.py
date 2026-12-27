@@ -842,9 +842,9 @@ def _render_procedural_scenic_landscape(width: int, height: int, seed: int, mood
     horizon_y = int(height * 0.62)
     for y in range(horizon_y):
         t = y / max(1, horizon_y)
-        r = int(top_c + (mid_c - top_c) * t)
-        g = int(top_c + (mid_c - top_c) * t)
-        b = int(top_c + (mid_c - top_c) * t)
+        r = int(top_c[0] + (mid_c[0] - top_c[0]) * t)
+        g = int(top_c[1] + (mid_c[1] - top_c[1]) * t)
+        b = int(top_c[2] + (mid_c[2] - top_c[2]) * t)
         draw.line([(0, y), (width, y)], fill=(r, g, b))
 
     # Warm horizon sun/moon glow
