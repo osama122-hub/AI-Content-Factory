@@ -777,10 +777,7 @@ def _load_clean_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 def _fetch_wikimedia_scenic_photo(keywords: str, width: int, height: int):
-    """
-    Reliable real-world photography fallback using Wikimedia Commons API.
-    Guarantees a crisp, real high-resolution photograph matching the story keywords if AI image endpoints rate-limit.
-    """
+    # Reliable real-world photography fallback using Wikimedia Commons API.
     try:
         clean_kw = re.sub(r"[^a-zA-Z0-9\s]", "", str(keywords or "cinematic landscape")).strip() or "nature landscape"
         api_url = "https://wikimedia.org"
@@ -803,7 +800,7 @@ def _fetch_wikimedia_scenic_photo(keywords: str, width: int, height: int):
                 info_list = page_data.get("imageinfo") or list()
                 if not info_list:
                     continue
-                img_url = info_list.get("thumburl") or info_list.get("url")
+                img_url = info_list[0].get("thumburl") or info_list[0].get("url")
                 if not img_url or img_url.lower().endswith((".svg", ".tif", ".tiff")):
                     continue
                 img_resp = requests.get(img_url, headers=headers, timeout=20)
