@@ -141,17 +141,14 @@ def assemble_final_movie(
         total_story_dur += total_dur
 
         # Smooth cross-dissolve fade-in & fade-out on every scene so cuts never feel jarring
-        vf_filters = ["fps=24", "eq=contrast=1.04:saturation=1.06", "format=yuv420p", f"tpad=stop_mode=clone:stop_duration={extra_hold}"]
+        vf_filters = ["fps=24", "eq=contrast=1.03:saturation=1.05", "format=yuv420p", f"tpad=stop_mode=clone:stop_duration={extra_hold}"]
         if is_first:
-            vf_filters.append("fade=t=in:st=0:d=0.45")
-        else:
-            vf_filters.append("fade=t=in:st=0:d=0.22")
+            vf_filters.append("fade=t=in:st=0:d=0.6")
         if is_last:
-            vf_filters.append(f"fade=t=out:st={max(0.4, total_dur - 0.7):.2f}:d=0.7")
-        else:
-            vf_filters.append(f"fade=t=out:st={max(0.3, total_dur - 0.22):.2f}:d=0.22")
+            vf_filters.append(f"fade=t=out:st={max(0.4, total_dur - 0.8):.2f}:d=0.8")
 
         vf_chain = ",".join(vf_filters)
+
 
         subprocess.run(
             (
