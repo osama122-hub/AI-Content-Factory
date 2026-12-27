@@ -98,7 +98,22 @@ def generate_story_plan(idea: str, mode_name: str, minutes: float, slides: int, 
     errors = list()
     if gemini_key:
         client = genai.Client(api_key=gemini_key)
-        for m in ("gemini-2.0-flash", "gemini-2.5-flash", "gemini-1.5-flash"):
+        candidate_models = ["gemini-3-flash-preview", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+        try:
+            live = [
+                m.name.replace("models/", "")
+                for m in client.models.list()
+                if "generateContent" in (getattr(m, "supported_actions", None) or ())
+                and ("flash" in m.name.lower() or "pro" in m.name.lower())
+                and "image" not in m.name.lower()
+                and "tts" not in m.name.lower()
+            ]
+            if live:
+                candidate_models = live[:5]
+        except Exception:
+            pass
+
+        for m in candidate_models:
             try:
                 res = client.models.generate_content(
                     model=m,
@@ -114,7 +129,8 @@ def generate_story_plan(idea: str, mode_name: str, minutes: float, slides: int, 
                     data["mode"] = mode_name
                     return data
             except Exception as e:
-                errors.append(str(e)[:80])
+                errors.append(f"{m}: {str(e)[:80]}")
+
 
     if groq_key:
         try:
