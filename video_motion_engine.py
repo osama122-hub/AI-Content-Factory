@@ -8,7 +8,6 @@ import time
 import urllib.parse
 import arabic_reshaper
 from bidi.algorithm import get_display
-import numpy as np
 import requests
 from PIL import Image, ImageDraw, ImageFont
 from google import genai
@@ -163,6 +162,16 @@ def _fetch_clean_image(prompt: str, width: int, height: int, seed: int, api_key:
             pass
         time.sleep(1.5 + attempt * 1.5)
 
+    try:
+        keywords = re.sub(r"[^a-zA-Z0-9\s]", "", prompt).split()[:4]
+        kw_query = ",".join(keywords) if keywords else "cinematic,landscape,moody"
+        lorem_url = f"https://" + f"https://loremflickr.com{width}/{height}/{urllib.parse.quote(kw_query)}/all"
+        r_fb = requests.get(lorem_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+        if r_fb.status_code == 200 and "image" in r_fb.headers.get("content-type", ""):
+            return Image.open(io.BytesIO(r_fb.content)).convert("RGBA").resize((width, height), Image.Resampling.LANCZOS)
+    except Exception:
+        pass
+
     fallback = Image.new("RGBA", (width, height), (18, 24, 38, 255))
     draw = ImageDraw.Draw(fallback)
     for y in range(height):
@@ -171,13 +180,11 @@ def _fetch_clean_image(prompt: str, width: int, height: int, seed: int, api_key:
     return fallback
 
 def _apply_atmospheric_fx(base_img: Image.Image, atmosphere: str, phase: int) -> Image.Image:
-    """Adds procedural cinematic vignette + animated atmospheric particles (rain, dust, glow) on CPU."""
     canvas = base_img.convert("RGBA")
     w, h = canvas.size
     fx = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(fx)
 
-    # Subtle dark edge vignette for cinema contrast
     for step in range(6):
         alpha = int(14 * (6 - step))
         inset = step * 18
@@ -204,24 +211,7 @@ def _apply_atmospheric_fx(base_img: Image.Image, atmosphere: str, phase: int) ->
         for rad in range(180, 30, -30):
             draw.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=(255, 210, 130, 14))
 
-     try:
-        keywords = re.sub(r"[^a-zA-Z0-9\s]", "", prompt).split()[:4]
-        kw_query = ",".join(keywords) if keywords else "cinematic,landscape,moody"
-        lorem_url = f"https://loremflickr.com{width}/{height}/{urllib.parse.quote(kw_query)}/all"
-        r_fb = requests.get(lorem_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
-        if r_fb.status_code == 200 and "image" in r_fb.headers.get("content-type", ""):
-            return Image.open(io.BytesIO(r_fb.content)).convert("RGBA").resize((width, height), Image.Resampling.LANCZOS)
-    except Exception:
-        pass
-
-    fallback = Image.new("RGBA", (width, height), (18, 24, 38, 255))
-    draw = ImageDraw.Draw(fallback)
-    for y in range(height):
-        ratio = y / max(1, height)
-        draw.line([(0, y), (width, y)], fill=(int(18 + 28 * ratio), int(24 + 38 * ratio), int(42 + 48 * ratio), 255))
-    return fallback
-
-
+    return Image.alpha_composite(canvas, fx)
 
 def generate_character_portraits(script_data: dict, output_dir: str, api_key: str = "", image_api_key: str = "") -> dict:
     os.makedirs(output_dir, exist_ok=True)
@@ -269,13 +259,8 @@ def _render_story_dialogue_hud(
     voice_amp: float,
     stage_idx: int,
 ) -> Image.Image:
-    """
-    Renders 2.5D Story HUD:
-    - Top Hook Banner (for Instagram Reels or Chapter Opening)
-    - Voice-Synced Pulsing Character Portrait + Live Equalizer Bars
-    - Kinetic Active-Word Highlighting inside Dialogue Box
-    """
-    canvas = _apply_atmospheric_fx(bg_img, scene.get("atmosphere", "none"), stage_idx)
+    is_transparent_hud = (bg_img.mode == "RGBA" and bg_img.getpixel((0, 0))[3] == 0)
+    canvas = bg_img.copy() if is_transparent_hud else _apply_atmospheric_fx(bg_img, scene.get("atmosphere", "none"), stage_idx)
     w, h = canvas.size
     is_vertical = h > w
     language = script_data.get("language", "English")
@@ -288,7 +273,6 @@ def _render_story_dialogue_hud(
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     odraw = ImageDraw.Draw(overlay)
 
-    # Top Hook Banner for Instagram Reels (first 3 scenes) or Chapter Title Card (YouTube)
     scene_num = int(scene.get("scene_number", 1))
     top_banner_text = ""
     if is_vertical and scene_num <= 3:
@@ -306,7 +290,6 @@ def _render_story_dialogue_hud(
         odraw.rounded_rectangle((bx1, by1, bx1 + bw, by1 + 48), radius=14, fill=(12, 16, 26, 220), outline=(*accent, 230), width=2)
         odraw.text((bx1 + 24, by1 + 11), shaped_banner, font=banner_font, fill=(255, 255, 255, 255))
 
-    # Dialogue Box Geometry (Center-lower eye zone for Reels, Cinematic bottom HUD for YouTube)
     box_margin_x = int(w * (0.05 if is_vertical else 0.07))
     box_h = int(h * (0.25 if is_vertical else 0.25))
     box_y2 = h - int(h * (0.14 if is_vertical else 0.05))
@@ -322,7 +305,6 @@ def _render_story_dialogue_hud(
     if portrait_path and os.path.exists(portrait_path):
         pad = 16
         base_av = box_h - (pad * 2)
-        # Voice-synced scale pulse (1.00 to 1.07x) based on actual speech amplitude
         pulse_scale = 1.0 + (0.07 * max(0.0, min(1.0, voice_amp)))
         av_size = int(base_av * pulse_scale)
         offset = (av_size - base_av) // 2
@@ -336,7 +318,6 @@ def _render_story_dialogue_hud(
         odraw.rounded_rectangle((av_x, av_y, av_x + av_size, av_y + av_size), radius=18, outline=(*accent, 255), width=3)
         text_left_x = box_x1 + pad + base_av + 24
 
-    # Speaker Name Pill + Emotion Tag + Live Equalizer Bars
     name_font = _load_font(23 if is_vertical else 25, bold=True, language=language)
     tag_font = _load_font(15 if is_vertical else 17, bold=True, language="English")
     body_font = _load_font(24 if is_vertical else 26, bold=True if is_vertical else False, language=language)
@@ -349,7 +330,6 @@ def _render_story_dialogue_hud(
     odraw.rounded_rectangle((text_left_x, pill_y1, text_left_x + pill_w, pill_y1 + pill_h), radius=12, fill=(*accent, 255))
     odraw.text((text_left_x + 18, pill_y1 + 6), shaped_speaker, font=name_font, fill=(15, 18, 25, 255))
 
-    # Mini animated audio waveform bars next to speaker pill
     eq_x = text_left_x + pill_w + 14
     bar_heights = (
         int(8 + 18 * voice_amp),
@@ -365,7 +345,6 @@ def _render_story_dialogue_hud(
     if emotion and emotion != "default":
         odraw.text((eq_x + 36, pill_y1 + 10), f"{emotion.upper()}", font=tag_font, fill=(*accent, 245))
 
-    # Kinetic Word-by-Word Highlighting
     clean_full = re.sub(r"\([^)]+\)|\[[^\]]+\]|\*[^*]+\*", "", str(scene.get("dialogue", ""))).strip()
     words = clean_full.split()
     active_count = max(1, int(round(len(words) * word_progress_ratio))) if words else 0
@@ -395,15 +374,10 @@ def _render_editorial_table_card(
     total_slides: int,
     visible_rows_count: int = 99,
 ) -> Image.Image:
-    """
-    Renders high-craft Executive Editorial Infographic Cards for LinkedIn & Explainers:
-    - Clean Swiss-grid layout with crisp typography, card shadows, visual diagram, and progressive row reveal.
-    """
     w, h = get_resolution(script_data.get("aspect_ratio", "16:9"))
     is_square = (w == h)
     language = script_data.get("language", "English")
 
-    # Modern Executive Off-White / Slate Theme for LinkedIn 1:1, Deep Navy Slate for 16:9 Explainer
     if is_square:
         bg_main = (248, 250, 252, 255)
         card_bg = (255, 255, 255, 255)
@@ -474,13 +448,11 @@ def _render_editorial_table_card(
     th_font = _load_font(20, bold=True, language=language)
     td_font = _load_font(18, bold=False, language=language)
 
-    # Table Header
     draw.rounded_rectangle((tbl_x1, tbl_y1, tbl_x2, tbl_y1 + row_h - 4), radius=12, fill=header_bg)
     for c_idx, h_text in enumerate(headers):
         cx = tbl_x1 + (c_idx * col_w) + 16
         draw.text((cx, tbl_y1 + (row_h // 2) - 12), _shape_text(str(h_text)[:24], language), font=th_font, fill=(255, 255, 255, 255))
 
-    # Progressive Table Rows
     for r_idx, row in enumerate(shown_rows):
         ry = tbl_y1 + ((r_idx + 1) * row_h)
         is_newest = (r_idx == len(shown_rows) - 1) and (visible_rows_count < len(all_rows))
@@ -496,7 +468,6 @@ def _render_editorial_table_card(
             c_color = text_primary if c_idx == 0 else text_muted
             draw.text((cx, ry + 13), shaped_cell, font=td_font, fill=c_color)
 
-    # Takeaway Footer Bar
     takeaway = _shape_text(scene.get("key_takeaway") or script_data.get("synopsis", "")[:80], language)
     foot_font = _load_font(19, bold=True, language=language)
     draw.rectangle((0, h - 62, w, h), fill=header_bg)
@@ -601,103 +572,3 @@ def generate_visual_assets_and_clips(
                 for r_step in range(1, num_stages + 1):
                     st_img = _render_editorial_table_card(bg_img, script_data, scene, scene_num, len(scenes), visible_rows_count=r_step)
                     st_png = os.path.join(output_dir, f"frame_{scene_num:03d}_row{r_step}.png")
-                    st_img.save(st_png, format="PNG")
-                    stage_files.append((st_png, max(0.4, duration / num_stages)))
-
-                concat_txt = os.path.join(output_dir, f"img_seq_{scene_num:03d}.txt")
-                with open(concat_txt, "w", encoding="utf-8") as f:
-                    for p_png, p_dur in stage_files:
-                        f.write(f"file '{os.path.abspath(p_png).replace(chr(92), '/')}'\n")
-                        f.write(f"duration {p_dur:.3f}\n")
-                    f.write(f"file '{os.path.abspath(stage_files[-1][0]).replace(chr(92), '/')}'\n")
-
-                subprocess.run(
-                    (
-                        "ffmpeg", "-y", "-threads", "2",
-                        "-f", "concat", "-safe", "0", "-i", concat_txt,
-                        "-i", scene["audio_path"],
-                        "-vf", "fps=24,format=yuv420p",
-                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
-                        "-c:a", "aac", "-b:a", "192k",
-                        "-t", str(duration),
-                        clip_path,
-                    ),
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=True,
-                )
-                scene["video_clip_path"] = clip_path
-                verified_clips += 1
-        else:
-            raw_bg_png = os.path.join(output_dir, f"raw_bg_{scene_num:03d}.png")
-            bg_img.convert("RGB").save(raw_bg_png, format="PNG")
-            motion_bg_mp4 = os.path.join(output_dir, f"motion_bg_{scene_num:03d}.mp4")
-
-            subprocess.run(
-                (
-                    "ffmpeg", "-y", "-threads", "2",
-                    "-loop", "1", "-i", raw_bg_png,
-                    "-vf", cam_vf,
-                    "-t", str(duration),
-                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
-                    motion_bg_mp4,
-                ),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-            )
-
-            env = list(scene.get("speech_envelope") or (0.4, 0.8, 0.5, 0.7))
-            ratios = (0.28, 0.54, 0.80, 1.00)
-            hud_files = list()
-
-            for st_idx, rat in enumerate(ratios):
-                env_idx = min(len(env) - 1, int(rat * (len(env) - 1)))
-                amp = float(env[env_idx])
-                transparent_base = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-                hud_only = _render_story_dialogue_hud(transparent_base, script_data, scene, rat, amp, st_idx)
-                hud_png = os.path.join(output_dir, f"hud_{scene_num:03d}_st{st_idx}.png")
-                hud_only.save(hud_png, format="PNG")
-                hud_files.append((hud_png, max(0.3, duration * 0.25)))
-
-                if st_idx == len(ratios) - 1:
-                    preview_comp = _render_story_dialogue_hud(bg_img, script_data, scene, 1.0, 0.7, st_idx)
-                    preview_comp.save(frame_path, format="PNG")
-
-            scene["frame_path"] = frame_path
-            slide_paths.append(frame_path)
-
-            hud_seq_txt = os.path.join(output_dir, f"hud_seq_{scene_num:03d}.txt")
-            with open(hud_seq_txt, "w", encoding="utf-8") as f:
-                for p_png, p_dur in hud_files:
-                    f.write(f"file '{os.path.abspath(p_png).replace(chr(92), '/')}'\n")
-                    f.write(f"duration {p_dur:.3f}\n")
-                f.write(f"file '{os.path.abspath(hud_files[-1][0]).replace(chr(92), '/')}'\n")
-
-            subprocess.run(
-                (
-                    "ffmpeg", "-y", "-threads", "2",
-                    "-i", motion_bg_mp4,
-                    "-f", "concat", "-safe", "0", "-i", hud_seq_txt,
-                    "-i", scene["audio_path"],
-                    "-filter_complex", "[1:v]format=rgba[hud];[0:v][hud]overlay=0:0:format=auto:shortest=1,fps=24,format=yuv420p[vout]",
-                    "-map", "[vout]", "-map", "2:a",
-                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
-                    "-c:a", "aac", "-b:a", "192k",
-                    "-t", str(duration),
-                    clip_path,
-                ),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-            )
-            scene["video_clip_path"] = clip_path
-            verified_clips += 1
-
-    script_data["slide_paths"] = slide_paths
-    script_data["visual_qa"] = {
-        "passed": verified_clips == len(scenes) and len(scenes) > 0,
-        "verified_visuals": verified_clips,
-        "total_expected": len(scenes),
-    }
-    return script_data
