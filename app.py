@@ -126,20 +126,20 @@ if generate_script_clicked or (full_render_clicked and "script_data" not in st.s
         st.session_state["work_dir"] = proj_dir
         with open(os.path.join(proj_dir, "script_checkpoint.json"), "w", encoding="utf-8") as jf:
             json.dump(sd, jf, indent=2)
-        status_box.success(f"✅ Blueprint ready: **{sd.get('title')}** ({len(sd.get('scenes', []))} items). Review/edit below or click **Render Final Production**!")
+        status_box.success(f"✅ Blueprint ready: **{sd.get('title')}** ({len(sd.get('scenes', ()))} items). Review/edit below or click **Render Final Production**!")
     except Exception as e:
         st.error(f"Script generation failed: {e}")
         st.stop()
 
 if "script_data" in st.session_state:
     sd = st.session_state["script_data"]
-    with st.expander(f"✏️ Storyboard & Script Editor ({len(sd.get('scenes', []))} Scenes/Slides — Edit Before Rendering)", expanded=not full_render_clicked):
+    with st.expander(f"✏️ Storyboard & Script Editor ({len(sd.get('scenes', ()))} Scenes/Slides — Edit Before Rendering)", expanded=not full_render_clicked):
         st.caption("Tip: Add [laughs], [sobs], [sighs], or [gasps] inside dialogue lines for natural emotional acting.")
-        emotions_list = ["default", "laughing", "giggling", "crying", "heartbroken", "excited", "angry", "dramatic", "urgent", "cheerful", "calm", "whisper"]
-        moods_list = ["emotional", "tense", "playful", "uplifting", "corporate", "calm"]
+        emotions_list = ("default", "laughing", "giggling", "crying", "heartbroken", "excited", "angry", "dramatic", "urgent", "cheerful", "calm", "whisper")
+        moods_list = ("emotional", "tense", "playful", "uplifting", "corporate", "calm")
 
-        for idx, sc in enumerate(sd.get("scenes", [])):
-            col1, col2, col3 = st.columns([2, 1, 1])
+        for idx, sc in enumerate(sd.get("scenes", ())):
+            col1, col2, col3 = st.columns((2, 1, 1))
             with col1:
                 if sd.get("is_explainer") or sd.get("is_static"):
                     sc["headline"] = st.text_input(f"Slide {sc['scene_number']} Headline", value=sc.get("headline", ""), key=f"hl_{idx}")
@@ -206,4 +206,3 @@ if full_render_clicked and "script_data" in st.session_state:
 
     except Exception as e:
         st.error(f"Render paused/stopped: {e} — Your completed scenes are saved in `{work_dir}`! Click Render again to resume.")
-
