@@ -8,22 +8,26 @@ import re
 import subprocess
 import textwrap
 import time
+import traceback
 import urllib.parse
 import wave
 import zipfile
 
+import arabic_reshaper
+from bidi.algorithm import get_display
 import edge_tts
 from google import genai
 from google.genai import types
 from gtts import gTTS
 from huggingface_hub import InferenceClient
+from mutagen.mp3 import MP3
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import requests
 import streamlit as st
 
 # ==============================================================================
-# SECTION 1: STUDIO CONFIGURATION & CONNECTED NARRATIVE SCRIPTING ENGINE
+# PART 1: STUDIO CONFIGURATION & CONNECTED NARRATIVE SCRIPTING ENGINE
 # ==============================================================================
 
 STUDIO_MODES = {
@@ -54,7 +58,16 @@ STUDIO_MODES = {
         "default_minutes": 1.5,
         "description": "Structured visual presentation pairing exact concept imagery with clean comparison tables and authoritative voice narration.",
     },
-    "💼 LinkedIn Visual Design (1:1 Editorial Infographic Carousel)": {
+    "💼 LinkedIn Animated Motion Post (1:1 Video + Data Tables)": {
+        "aspect_ratio": "1:1",
+        "width": 1080,
+        "height": 1080,
+        "is_static": False,
+        "is_table": True,
+        "default_minutes": 0.75,
+        "description": "Square 1:1 executive animated video post with editorial typography, progressive visual diagrams, data tables, and narrated insights.",
+    },
+    "🖼️ LinkedIn Editorial Carousel (1:1 Static Infographic Deck)": {
         "aspect_ratio": "1:1",
         "width": 1080,
         "height": 1080,
@@ -73,8 +86,15 @@ VISUAL_ART_STYLES = {
     "Clean Modern Editorial Design": "sleek modern minimalist visual illustration, clean geometric composition, soft studio lighting",
 }
 
+PRESET_IDEAS = {
+    "YouTube": "In 1998 Lahore, an old clockmaker discovers a brass pocket watch that ticks backward every time rain falls on the Walled City rooftops, revealing memories of his lost brother.",
+    "Instagram": "On a stormy night in 1924, a lonely lighthouse keeper receives a Morse code signal from a ship that sank forty years earlier.",
+    "Explainer": "Compare Edge AI on laptops versus Cloud GPU servers: break down latency, monthly cost, offline privacy, and visual rendering workflow.",
+    "LinkedIn": "5 lessons from building an automated AI content studio on a standard CPU laptop without expensive cloud GPUs.",
+}
+
 def _extract_valid_json(raw_response: str) -> dict:
-    """Safely extracts and parses JSON objects even if wrapped in markdown or conversational prose."""
+    # Safely extracts and parses JSON objects even if wrapped in markdown or conversational prose.
     if not raw_response or not isinstance(raw_response, str):
         raise ValueError("Empty response received from language model.")
     cleaned = raw_response.strip()
@@ -88,7 +108,7 @@ def _extract_valid_json(raw_response: str) -> dict:
     return json.loads(json_slice)
 
 def _discover_gemini_text_models(client: genai.Client) -> list:
-    """Queries the user's Gemini API key for currently active text-generation models."""
+    # Queries the user's Gemini API key for currently active text-generation models.
     fallback_list = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro", "gemini-1.5-flash"]
     try:
         discovered = list()
@@ -112,7 +132,7 @@ def _query_llm_resilient(
     groq_key: str = "",
     hf_token: str = "",
 ) -> tuple:
-    """Multi-provider LLM router with automatic model discovery and JSON enforcement."""
+    # Multi-provider LLM router with automatic model discovery and JSON enforcement.
     attempt_errors = list()
 
     if gemini_key:
@@ -136,7 +156,7 @@ def _query_llm_resilient(
                         return parsed, f"Gemini ({model_id})"
                 except Exception as exc:
                     attempt_errors.append(f"Gemini {model_id}: {str(exc)[:75]}")
-                    time.sleep(0.6)
+                    time.sleep(0.5)
         except Exception as exc:
             attempt_errors.append(f"Gemini Client: {str(exc)[:75]}")
 
@@ -203,35 +223,8 @@ def _query_llm_resilient(
                     "model": free_model,
                     "jsonMode": True,
                 },
-                timeout=70,
-            )
-            if resp.status_code == 200 and resp.text:
-                raw_txt = resp.text
-                if '"choices"' in raw_txt:
-                    raw_txt = resp.json()["choices"][0]["message"]["content"]
-                return _extract_valid_json(raw_txt), f"Pollinations ({free_model})"
-            attempt_errors.append(f"Pollinations {free_model} HTTP {resp.status_code}")
-        except Exception as exc:
-            attempt_errors.append(f"Pollinations {free_model}: {str(exc)[:75]}")
-
-    raise RuntimeError("Script generation failed across all providers: " + " | ".join(attempt_errors))
-
-def build_connected_production_script(
-    idea: str,
-    mode_name: str,
-    art_style_name: str,
-    language: str,
-    target_minutes: float,
-    slide_count: int,
-    gemini_key: str = "",
-    groq_key: str = "",
-    hf_token: str = "",
-    progress_cb=None,
-) -> dict:
-    """
-    Two-stage narrative architect:
 # ==============================================================================
-# SECTION 2: EMOTIONAL INTELLIGENCE, HUMAN BREATH PACING & PROSODY ENGINE
+# PART 2: EMOTIONAL INTELLIGENCE, HUMAN BREATH PACING & PROSODY ENGINE
 # ==============================================================================
 
 HUMAN_EMOTION_CURVES = {
@@ -329,56 +322,56 @@ HUMAN_EMOTION_CURVES = {
 
 VOCAL_CUE_EXPANSIONS = {
     "English": {
-        r"\(\s*(?:laughs?|laughing|chuckles?|giggles?)\s*\)": " Ha-ha! ",
-        r"\(\s*(?:cries?|crying|sobs?|sobbing|weeps?)\s*\)": " ... h-hh... ",
-        r"\(\s*(?:sighs?|sighing)\s*\)": " Hhh... ",
-        r"\(\s*(?:gasps?|gasping)\s*\)": " Ah—! ",
-        r"\(\s*(?:smiles?|smiling)\s*\)": " ",
-        r"\(\s*(?:pauses?|pause)\s*\)": " ... ",
+        r"[(]\s*(?:laughs?|laughing|chuckles?|giggles?)\s*[)]": " Ha-ha! ",
+        r"[(]\s*(?:cries?|crying|sobs?|sobbing|weeps?)\s*[)]": " ... h-hh... ",
+        r"[(]\s*(?:sighs?|sighing)\s*[)]": " Hhh... ",
+        r"[(]\s*(?:gasps?|gasping)\s*[)]": " Ah—! ",
+        r"[(]\s*(?:smiles?|smiling)\s*[)]": " ",
+        r"[(]\s*(?:pauses?|pause)\s*[)]": " ... ",
     },
     "Urdu": {
-        r"\(\s*(?:laughs?|laughing|chuckles?)\s*\)": " ہاہا! ",
-        r"\(\s*(?:cries?|crying|sobs?|sighs?|gasps?|pause)\s*\)": " ... ",
+        r"[(]\s*(?:laughs?|laughing|chuckles?)\s*[)]": " ہاہا! ",
+        r"[(]\s*(?:cries?|crying|sobs?|sighs?|gasps?|pause)\s*[)]": " ... ",
     },
     "Hindi": {
-        r"\(\s*(?:laughs?|laughing|chuckles?)\s*\)": " हाहा! ",
-        r"\(\s*(?:cries?|crying|sobs?|sighs?|gasps?|pause)\s*\)": " ... ",
+        r"[(]\s*(?:laughs?|laughing|chuckles?)\s*[)]": " हाहा! ",
+        r"[(]\s*(?:cries?|crying|sobs?|sighs?|gasps?|pause)\s*[)]": " ... ",
     },
 }
 
 def sanitize_spoken_prose(raw_text: str, language: str = "English") -> str:
-    """
-    Removes robotic speaker prefixes, stage directions, markdown asterisks, and malformed brackets
-    so the narrator reads pure, natural human prose.
-    """
+    # Removes robotic speaker prefixes, stage directions, and markdown symbols so prose reads naturally.
     if not raw_text:
         return ""
     cleaned = str(raw_text).strip()
-
-    # Strip leading speaker labels like "NARRATOR:" or "[HOST]"
     cleaned = re.sub(r"^\s*\[?[A-Z0-9 _-]{2,24}\]?\s*:\s*", "", cleaned)
-    # Strip bracketed production tags like [PAUSE 1.5s] or [MUSIC SWELLS]
     cleaned = re.sub(r"\[[^\]]*\]", " ", cleaned)
 
-    # Expand natural parenthetical vocal cues into speakable human sounds
     lang_cues = VOCAL_CUE_EXPANSIONS.get(language, VOCAL_CUE_EXPANSIONS["English"])
     for pattern, replacement in lang_cues.items():
         cleaned = re.sub(pattern, replacement, cleaned, flags=re.IGNORECASE)
 
-    # Remove any leftover parenthetical stage notes or asterisks
-    cleaned = re.sub(r"\([^)]*\)", " ", cleaned)
+    cleaned = re.sub(r"[(][^)]*[)]", " ", cleaned)
     cleaned = cleaned.replace("*", "").replace("#", "")
-
-    # Normalize ellipsis and whitespace for smooth TTS rhythm
     cleaned = re.sub(r"\.{4,}", "...", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned
 
+def shape_display_typography(raw_text: str, language: str = "English") -> str:
+    # Reshapes Urdu/Arabic RTL ligatures so captions and tables render cleanly on images.
+    clean = sanitize_spoken_prose(raw_text, language=language)
+    if not clean:
+        return ""
+    if language == "Urdu" or any("\u0600" <= ch <= "\u06FF" for ch in clean):
+        try:
+            reshaped = arabic_reshaper.reshape(clean)
+            return get_display(reshaped)
+        except Exception:
+            return clean
+    return clean
+
 def analyze_clause_emotion(clause_text: str, base_emotion: str) -> str:
-    """
-    Detects micro-emotional shifts mid-sentence (e.g. a sudden exclamation, question, or trailing reflection)
-    so a single paragraph sounds like a living human actor rather than a flat monotone reader.
-    """
+    # Detects micro-emotional shifts mid-sentence so narration sounds like a living human storyteller.
     txt = clause_text.strip()
     low = txt.lower()
     emo = base_emotion if base_emotion in HUMAN_EMOTION_CURVES else "warm"
@@ -394,11 +387,7 @@ def analyze_clause_emotion(clause_text: str, base_emotion: str) -> str:
     return emo
 
 def decompose_into_human_breath_phrases(raw_text: str, base_emotion: str, language: str) -> list:
-    """
-    Breaks a narration paragraph into natural human breath groups with calibrated inter-phrase pauses
-    and micro-emotion curves so the voice breathes, hesitates, and emphasizes key words naturally.
-    Returns list of tuples: (phrase_text, phrase_emotion, pause_after_ms).
-    """
+    # Breaks narration into natural human breath phrases with calibrated pauses and micro-emotion curves.
     clean_prose = sanitize_spoken_prose(raw_text, language=language)
     if not clean_prose:
         return list()
@@ -406,18 +395,15 @@ def decompose_into_human_breath_phrases(raw_text: str, base_emotion: str, langua
     emo_key = base_emotion if base_emotion in HUMAN_EMOTION_CURVES else "warm"
     profile = HUMAN_EMOTION_CURVES[emo_key]
 
-    # Inject subtle human hesitation on commas when the scene is heartbroken or whisper
     working_text = clean_prose
     if emo_key in ("heartbroken", "whisper") and language == "English":
         working_text = re.sub(r",\s+(?=[a-zA-Z]{4,})", "... ", working_text, count=2)
 
-    # Split on major sentence boundaries (!, ?, ., ellipsis, em-dash, Urdu/Hindi danda/dash)
     split_pattern = r"(?<=[!?۔।—])\s+|(?<=\.\.\.)\s+|(?<=\.)\s+(?=[A-Z\u0600-\u06FF\u0900-\u097F])"
     raw_clauses = [c.strip() for c in re.split(split_pattern, working_text) if c.strip()]
     if not raw_clauses:
         raw_clauses = [working_text]
 
-    # Merge tiny 1-2 word fragments into their neighbor so TTS prosody doesn't sound choppy
     merged_clauses = list()
     for clause in raw_clauses:
         word_count = len(clause.split())
@@ -428,7 +414,6 @@ def decompose_into_human_breath_phrases(raw_text: str, base_emotion: str, langua
 
     phrase_plan = list()
     for idx, clause in enumerate(merged_clauses):
-        # Skip clauses that contain zero speakable letters or numbers
         if not re.search(r"[a-zA-Z0-9\u0600-\u06FF\u0900-\u097F]", clause):
             continue
 
@@ -453,10 +438,7 @@ def decompose_into_human_breath_phrases(raw_text: str, base_emotion: str, langua
     return phrase_plan
 
 def compute_audio_rms_envelope(mp3_path: str, samples_per_sec: int = 8) -> list:
-    """
-    Converts synthesized speech into a temporary low-rate mono PCM stream to extract a clean
-    normalized amplitude curve (0.0 to 1.0) for smooth audio-reactive pacing.
-    """
+    # Extracts normalized 0.0-1.0 speech amplitude envelope for smooth audio-reactive pacing.
     temp_wav = mp3_path + ".rms.wav"
     try:
         subprocess.run(
@@ -490,7 +472,7 @@ def compute_audio_rms_envelope(mp3_path: str, samples_per_sec: int = 8) -> list:
             except OSError:
                 pass
 # ==============================================================================
-# SECTION 3: GUARANTEED VOICE SYNTHESIZER & CONTINUOUS SIDECHAIN SCORE MIXER
+# PART 3: GUARANTEED VOICE SYNTHESIZER & CONTINUOUS SIDECHAIN SCORE MIXER
 # ==============================================================================
 
 NARRATOR_VOICE_PROFILES = {
@@ -570,9 +552,15 @@ SCORE_HARMONIES = {
 }
 
 def probe_media_duration(file_path: str) -> float:
-    """Returns exact audio/video duration in seconds using ffprobe."""
+    # Returns exact audio or video duration in seconds using ffprobe.
     if not os.path.exists(file_path):
         return 0.0
+    try:
+        audio = MP3(file_path)
+        if audio.info.length > 0.2:
+            return round(float(audio.info.length), 3)
+    except Exception:
+        pass
     res = subprocess.run(
         (
             "ffprobe", "-v", "error",
@@ -590,10 +578,7 @@ def probe_media_duration(file_path: str) -> float:
         return 3.0
 
 def inspect_audio_loudness(file_path: str) -> tuple:
-    """
-    Audio Quality Gate: Measures file size, duration, and mean dB loudness via FFmpeg volumedetect.
-    Returns (is_audible, mean_volume_db, duration_seconds).
-    """
+    # Audio Quality Gate: Measures file size, duration, and mean dB loudness via FFmpeg volumedetect.
     if not os.path.exists(file_path) or os.path.getsize(file_path) < 1000:
         return (False, -91.0, 0.0)
     dur = probe_media_duration(file_path)
@@ -619,12 +604,7 @@ def _synthesize_single_phrase_guaranteed(
     voice_cfg: dict,
     out_mp3: str,
 ) -> str:
-    """
-    Synthesizes one emotional phrase with automatic failover:
-    Tier 1: Edge-TTS Primary Neural Voice with prosody curve
-    Tier 2: Edge-TTS Backup Neural Voice
-    Tier 3: gTTS with FFmpeg pitch & tempo emotional shaping
-    """
+    # Synthesizes one emotional phrase with automatic failover across Edge-TTS and pitch-shaped gTTS.
     curve = HUMAN_EMOTION_CURVES.get(phrase_emotion, HUMAN_EMOTION_CURVES["warm"])
 
     for attempt, neural_voice in enumerate((voice_cfg["primary"], voice_cfg["backup"])):
@@ -648,7 +628,6 @@ def _synthesize_single_phrase_guaranteed(
         except Exception:
             time.sleep(0.3 + attempt * 0.3)
 
-    # Tier 3: Guaranteed gTTS + FFmpeg pitch/tempo emotion curve
     raw_gtts_mp3 = out_mp3 + ".gtts_raw.mp3"
     tts = gTTS(
         text=phrase_text,
@@ -688,7 +667,7 @@ def _generate_silence_mp3(duration_sec: float, out_mp3: str):
     )
 
 def _master_vocal_track(raw_mp3: str, mastered_mp3: str):
-    """Applies warm broadcast vocal EQ, gentle compression, and -16 LUFS loudness normalization."""
+    # Applies warm broadcast vocal EQ, gentle compression, and -16 LUFS loudness normalization.
     filter_chain = (
         "highpass=f=80,"
         "equalizer=f=3200:t=q:w=1.5:g=2.5,"
@@ -712,10 +691,7 @@ def synthesize_scene_narration_verified(
     language: str,
     work_dir: str,
 ) -> dict:
-    """
-    Synthesizes the full emotional narration for one scene, inserts natural human breath pauses,
-    masters the audio, and verifies non-silent speech loudness.
-    """
+    # Synthesizes full emotional narration for one scene with human breath pauses and loudness verification.
     voice_cfg = NARRATOR_VOICE_PROFILES.get(voice_profile_name, NARRATOR_VOICE_PROFILES["English — Warm Storyteller (Male)"])
     raw_narration = str(scene.get("narration") or "").strip()
     base_emotion = str(scene.get("emotion") or "warm").lower()
@@ -740,7 +716,7 @@ def synthesize_scene_narration_verified(
 
     merged_raw = os.path.join(work_dir, f"tmp_merged_{scene_index:03d}.mp3")
     if len(temp_files) == 1:
-        os.replace(temp_files, merged_raw)
+        os.replace(temp_files[0], merged_raw)
     else:
         list_txt = os.path.join(work_dir, f"tmp_concat_{scene_index:03d}.txt")
         with open(list_txt, "w", encoding="utf-8") as lf:
@@ -758,16 +734,35 @@ def synthesize_scene_narration_verified(
                     os.remove(tf)
                 except OSError:
                     pass
+        if os.path.exists(list_txt):
+            try:
+                os.remove(list_txt)
+            except OSError:
+                pass
+
+    _master_vocal_track(merged_raw, final_mp3)
 # ==============================================================================
-# SECTION 4: MULTI-SOURCE SCENIC VISUALS, EDITORIAL TABLES & STUDIO UI
+# PART 4: 5-TIER SCENIC VISUAL ENGINE, EDITORIAL TABLES & STUDIO UI
 # ==============================================================================
 
-def _load_clean_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
-    candidates = (
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        "C:\\Windows\\Fonts\\arialbd.ttf" if bold else "C:\\Windows\\Fonts\\arial.ttf",
-    )
+def _load_studio_font(size: int, bold: bool = False, language: str = "English") -> ImageFont.FreeTypeFont:
+    if language == "Urdu":
+        candidates = (
+            "/usr/share/fonts/truetype/noto/NotoNastaliqUrdu-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf" if bold else "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        )
+    elif language == "Hindi":
+        candidates = (
+            "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf" if bold else "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        )
+    else:
+        candidates = (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "C:\\Windows\\Fonts\\arialbd.ttf" if bold else "C:\\Windows\\Fonts\\arial.ttf",
+        )
     for fp in candidates:
         if os.path.exists(fp):
             try:
@@ -780,7 +775,7 @@ def _fetch_wikimedia_scenic_photo(keywords: str, width: int, height: int):
     # Reliable real-world photography fallback using Wikimedia Commons API.
     try:
         clean_kw = re.sub(r"[^a-zA-Z0-9\s]", "", str(keywords or "cinematic landscape")).strip() or "nature landscape"
-        api_url = "https://wikimedia.org"
+        api_url = "https://" + "commons.wikimedia.org" + "/w/api.php"
         params = {
             "action": "query",
             "generator": "search",
@@ -792,7 +787,7 @@ def _fetch_wikimedia_scenic_photo(keywords: str, width: int, height: int):
             "iiurlwidth": max(width, 1024),
             "format": "json",
         }
-        headers = {"User-Agent": "AIStoryStudio/1.0 (contact@example.com)"}
+        headers = {"User-Agent": "AIStoryStudio/1.0 (https://github.com)"}
         resp = requests.get(api_url, params=params, headers=headers, timeout=18)
         if resp.status_code == 200:
             pages = (resp.json().get("query") or {}).get("pages") or {}
@@ -806,7 +801,6 @@ def _fetch_wikimedia_scenic_photo(keywords: str, width: int, height: int):
                 img_resp = requests.get(img_url, headers=headers, timeout=20)
                 if img_resp.status_code == 200 and "image" in img_resp.headers.get("content-type", ""):
                     photo = Image.open(io.BytesIO(img_resp.content)).convert("RGB")
-                    # Center-crop to exact target aspect ratio
                     target_ratio = width / float(height)
                     cur_ratio = photo.width / float(photo.height)
                     if cur_ratio > target_ratio:
@@ -823,7 +817,7 @@ def _fetch_wikimedia_scenic_photo(keywords: str, width: int, height: int):
     return None
 
 def _render_procedural_scenic_landscape(width: int, height: int, seed: int, mood: str) -> Image.Image:
-    # Rich multi-layered atmospheric horizon & light rays fallback so a frame is never flat or blank.
+    # Multi-layered atmospheric horizon & light rays renderer so a frame is never flat or blank.
     rng = random.Random(seed)
     palettes = {
         "emotional": ((16, 24, 48), (64, 52, 92), (235, 155, 110)),
@@ -844,14 +838,12 @@ def _render_procedural_scenic_landscape(width: int, height: int, seed: int, mood
         b = int(top_c[2] + (mid_c[2] - top_c[2]) * t)
         draw.line([(0, y), (width, y)], fill=(r, g, b))
 
-    # Warm horizon sun/moon glow
     sun_x = rng.randint(int(width * 0.25), int(width * 0.75))
     for rad in range(240, 20, -25):
         blend = 1.0 - (rad / 240.0)
         c = tuple(int(mid_c[i] + (glow_c[i] - mid_c[i]) * blend * 0.65) for i in range(3))
         draw.ellipse((sun_x - rad, horizon_y - rad // 2, sun_x + rad, horizon_y + rad // 2), fill=c)
 
-    # Layered mountain/hill silhouettes
     for layer in range(3):
         pts = [(0, height)]
         base_y = horizon_y + layer * int(height * 0.11)
@@ -871,6 +863,7 @@ def acquire_scenic_visual_guaranteed(
     gemini_key: str = "",
     hf_token: str = "",
 ) -> tuple:
+    # 5-Tier Scenic Visual Cascade (HuggingFace -> Gemini -> Pollinations -> Wikimedia -> Procedural Landscape).
     style_prefix = scene.get("style_prompt") or "cinematic film still, atmospheric lighting"
     world_lock = scene.get("world_setting") or ""
     raw_visual = scene.get("scene_visual") or "misty mountain valley at golden hour"
@@ -927,140 +920,12 @@ def acquire_scenic_visual_guaranteed(
 
     return _render_procedural_scenic_landscape(width, height, seed, scene.get("music_mood", "emotional")), "Atmospheric Scenic Render"
 
-def compose_scenic_story_frame(bg_img: Image.Image, narration: str, hook_text: str, is_vertical: bool) -> Image.Image:
+def compose_scenic_story_frame(bg_img: Image.Image, narration: str, hook_text: str, is_vertical: bool, language: str = "English") -> Image.Image:
+    # Composites clean cinema subtitles and optional opening hook onto the scenic visual (zero character boxes).
     canvas = bg_img.convert("RGBA")
     w, h = canvas.size
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
     if hook_text:
-        h_font = _load_font(22 if is_vertical else 21, bold=True)
-        clean_hook = sanitize_spoken_prose(hook_text).upper()[:54]
-        hb = draw.textbbox((0, 0), clean_hook, font=h_font)
-        hw = min(w - 60, (hb[2] - hb[0]) + 44)
-        hx1 = (w - hw) // 2
-        hy1 = 44 if is_vertical else 28
-        draw.rounded_rectangle((hx1, hy1, hx1 + hw, hy1 + 46), radius=12, fill=(10, 15, 28, 205), outline=(251, 191, 36, 220), width=2)
-        draw.text((hx1 + 22, hy1 + 11), clean_hook, font=h_font, fill=(255, 255, 255, 255))
-
-    grad_h = int(h * 0.34)
-    for i in range(grad_h):
-        alpha = int(220 * (i / grad_h))
-        y_pos = h - grad_h + i
-        draw.line([(0, y_pos), (w, y_pos)], fill=(8, 12, 22, alpha))
-
-    cap_font = _load_font(28 if is_vertical else 26, bold=True)
-    clean_caption = sanitize_spoken_prose(narration)
-    lines = textwrap.wrap(clean_caption, width=28 if is_vertical else 54)[:4]
-
-    cur_y = h - int(h * (0.23 if is_vertical else 0.19))
-    step_y = 38 if is_vertical else 36
-    for ln in lines:
-        lb = draw.textbbox((0, 0), ln, font=cap_font)
-        lw = lb[2] - lb[0]
-        lx = (w - lw) // 2
-        draw.text((lx + 2, cur_y + 2), ln, font=cap_font, fill=(0, 0, 0, 230))
-        draw.text((lx, cur_y), ln, font=cap_font, fill=(248, 250, 252, 255))
-        cur_y += step_y
-
-    return Image.alpha_composite(canvas, overlay).convert("RGB")
-
-def compose_editorial_table_frame(bg_img: Image.Image, scene: dict, idx: int, total: int, is_square: bool) -> Image.Image:
-    w, h = (1080, 1080) if is_square else (1280, 720)
-    bg_color = (248, 250, 252) if is_square else (13, 19, 33)
-    hdr_color = (15, 23, 42) if is_square else (30, 58, 138)
-    canvas = Image.new("RGB", (w, h), bg_color)
-    draw = ImageDraw.Draw(canvas)
-
-    hdr_h = 108
-    draw.rectangle((0, 0, w, hdr_h), fill=hdr_color)
-    draw.rectangle((0, hdr_h, w, hdr_h + 4), fill=(56, 189, 248))
-
-    f_badge = _load_font(17, bold=True)
-    f_title = _load_font(30, bold=True)
-    draw.text((40, 18), f"SLIDE {idx:02d} / {total:02d}", font=f_badge, fill=(125, 211, 252))
-    draw.text((40, 48), str(scene.get("headline") or f"Insight #{idx}")[:48], font=f_title, fill=(255, 255, 255))
-
-    if is_square:
-        vis = bg_img.resize((w - 80, 350), Image.Resampling.LANCZOS)
-        canvas.paste(vis, (40, hdr_h + 24))
-        tx1, ty1, tx2, ty2 = 40, hdr_h + 394, w - 40, h - 76
-    else:
-        vis = bg_img.resize((490, h - hdr_h - 104), Image.Resampling.LANCZOS)
-        canvas.paste(vis, (40, hdr_h + 26))
-        tx1, ty1, tx2, ty2 = 555, hdr_h + 26, w - 40, h - 78
-
-    headers = list(scene.get("table_headers") or ("Dimension", "Key Insight"))[:3]
-    rows = list(scene.get("table_rows") or (("Core Driver", sanitize_spoken_prose(scene.get("narration", ""))[:36]),))[:3]
-    cols = max(1, len(headers))
-    cw = (tx2 - tx1) // cols
-    rh = min(92, (ty2 - ty1) // (len(rows) + 1))
-
-    f_th = _load_font(20, bold=True)
-    f_td = _load_font(18, bold=False)
-    draw.rounded_rectangle((tx1, ty1, tx2, ty1 + rh - 6), radius=10, fill=(37, 99, 235))
-    for c_i, h_txt in enumerate(headers):
-        draw.text((tx1 + c_i * cw + 14, ty1 + 16), str(h_txt)[:22], font=f_th, fill=(255, 255, 255))
-
-    for r_i, row in enumerate(rows):
-        ry = ty1 + (r_i + 1) * rh
-        r_fill = (255, 255, 255) if is_square else (24, 34, 54)
-        t_fill = (15, 23, 42) if is_square else (241, 245, 249)
-        draw.rounded_rectangle((tx1, ry, tx2, ry + rh - 6), radius=8, fill=r_fill, outline=(148, 163, 184), width=1)
-        for c_i in range(cols):
-            cell_txt = textwrap.fill(str(row[c_i]) if c_i < len(row) else "—", width=max(12, cw // 12))
-            draw.text((tx1 + c_i * cw + 14, ry + 13), cell_txt, font=f_td, fill=t_fill)
-
-    takeaway = str(scene.get("key_takeaway") or "").strip()
-    if takeaway:
-        draw.rectangle((0, h - 56, w, h), fill=hdr_color)
-        draw.text((40, h - 39), f"TAKEAWAY: {takeaway[:75]}", font=_load_font(18, bold=True), fill=(110, 231, 183))
-
-    return canvas
-
-with st.sidebar:
-    st.header("1. Studio Format")
-    selected_mode = st.selectbox("Select Format", tuple(STUDIO_MODES.keys()))
-    mode_cfg = STUDIO_MODES[selected_mode]
-    st.info(mode_cfg["description"])
-
-    st.header("2. Duration & Style")
-    if mode_cfg["is_static"]:
-        slide_count = st.slider("LinkedIn Slides Count", 3, 8, 5)
-        target_minutes = 1.0
-    else:
-        slide_count = 5
-        target_minutes = st.selectbox("Target Video Length (Minutes)", (0.5, 1.0, 2.0, 5.0, 10.0, 15.0), index=1)
-
-    art_style = st.selectbox("Visual Art Direction", tuple(VISUAL_ART_STYLES.keys()))
-    voice_profile = st.selectbox("3. Emotional Narrator Voice", tuple(NARRATOR_VOICE_PROFILES.keys()))
-    enable_score = st.checkbox("Continuous Sidechain Musical Score", value=True, disabled=mode_cfg["is_static"])
-
-    with st.expander("API Keys (Optional)"):
-        gemini_key = st.text_input("Gemini API Key", value=os.environ.get("GEMINI_API_KEY", ""), type="password")
-        groq_key = st.text_input("Groq API Key", value=os.environ.get("GROQ_API_KEY", ""), type="password")
-        hf_token = st.text_input("HuggingFace Token (hf_...)", value=os.environ.get("IMAGE_API_KEY", ""), type="password")
-
-idea_input = st.text_area(
-    "Enter your story idea, documentary topic, or LinkedIn brief:",
-    height=95,
-    placeholder="e.g., On a remote island lighthouse in 1924, an aging keeper hears a mysterious radio signal coming from beneath the frozen sea...",
-)
-
-if st.button("🚀 Generate Complete Production", type="primary", use_container_width=True):
-    if not idea_input.strip():
-        st.warning("Please enter a story or topic first.")
-        st.stop()
-
-    work_dir = os.path.abspath("studio_productions")
-    os.makedirs(work_dir, exist_ok=True)
-    progress_bar = st.progress(4, text="Step 1/4: Architecting connected story & visual blueprint...")
-    status_log = st.empty()
-
-    try:
-        lang_selected = NARRATOR_VOICE_PROFILES[voice_profile]["language"]
-        plan = build_connected_production_script(
-            idea=idea_input.strip(),
-            mode_name=selected_mode,
-            art_style_name=art_style,
-            language=lang_selected,
+        h_font = _load_studio_font(22 if is_vertical else 21, bold=True, language=language)
