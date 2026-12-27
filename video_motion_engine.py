@@ -46,7 +46,6 @@ def get_resolution(aspect_ratio: str) -> tuple[int, int]:
 
 
 def _shape_text(text: str, language: str = "English") -> str:
-    """Reshapes Urdu/Arabic RTL script so characters connect properly in Pillow."""
     clean = re.sub(r"\[[^\]]+\]|\*[^*]+\*", "", str(text or "")).strip()
     if not clean:
         return ""
@@ -61,23 +60,23 @@ def _shape_text(text: str, language: str = "English") -> str:
 
 def _load_font(size: int, bold: bool = False, language: str = "English") -> ImageFont.FreeTypeFont:
     if language == "Urdu":
-        candidates = [
+        candidates = (
             "/usr/share/fonts/truetype/noto/NotoNastaliqUrdu-Regular.ttf",
             "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf" if bold else "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        ]
+        )
     elif language == "Hindi":
-        candidates = [
+        candidates = (
             "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf" if bold else "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        ]
+        )
     else:
-        candidates = [
+        candidates = (
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
             "C:\\Windows\\Fonts\\arialbd.ttf" if bold else "C:\\Windows\\Fonts\\arial.ttf",
             "/System/Library/Fonts/Helvetica.ttc",
-        ]
+        )
     for path in candidates:
         if os.path.exists(path):
             try:
@@ -171,7 +170,6 @@ def _fetch_clean_image(prompt: str, width: int, height: int, seed: int, api_key:
 
 
 def generate_character_portraits(script_data: dict, output_dir: str, api_key: str = "", image_api_key: str = "") -> dict:
-    """Generates reactive expression portraits (neutral, happy, sad, intense) only for needed character states."""
     os.makedirs(output_dir, exist_ok=True)
     if script_data.get("is_explainer") or script_data.get("is_static"):
         script_data["portrait_images"] = {}
@@ -183,7 +181,7 @@ def generate_character_portraits(script_data: dict, output_dir: str, api_key: st
     script_data["master_seed"] = base_seed
 
     needed_pairs = set()
-    for sc in script_data.get("scenes") or []:
+    for sc in script_data.get("scenes") or ():
         sp = (sc.get("active_speaker") or "").strip()
         if sp in characters and sp.lower() != "narrator":
             expr = (sc.get("portrait_expression") or "neutral").lower()
@@ -208,7 +206,6 @@ def generate_character_portraits(script_data: dict, output_dir: str, api_key: st
 
 
 def _render_story_dialogue_hud(bg_img: Image.Image, script_data: dict, scene: dict, visible_dialogue: str) -> Image.Image:
-    """Composites the reactive character portrait + speaker badge + progressive dialogue text over the scene background."""
     canvas = bg_img.convert("RGBA")
     w, h = canvas.size
     is_vertical = h > w
@@ -224,3 +221,10 @@ def _render_story_dialogue_hud(bg_img: Image.Image, script_data: dict, scene: di
     box_y2 = h - int(h * (0.06 if is_vertical else 0.05))
     box_y1 = box_y2 - box_h
     box_x1, box_x2 = box_margin_x, w - box_margin_x
+
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    odraw = ImageDraw.Draw(overlay)
+
+    odraw.rounded_rectangle([box_x1, box_y1, box_x2, box_y2], radius=22, fill=(12, 16, 26, 224), outline=(*accent, 235), width=3)
+
+    portraits = script_data.get("portrait_images") or {}
