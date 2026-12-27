@@ -169,7 +169,7 @@ if full_render_clicked and "script_data" in st.session_state:
     try:
         if not sd.get("is_static"):
             log_area.info("🎙️ Stage 1/3: Synthesizing emotionally expressive neural voices...")
-            sd = generate_scene_voices(sd, work_dir, voice_accent=voice_accent)
+            sd = generate_scene_voices(sd, work_dir, voice_accent=voice_accent) or sd
         prog.progress(30, text="Stage 1/3 Complete: Emotional voice tracks ready.")
 
         log_area.info("🎭 Stage 2/3: Generating reactive character portraits & scene backgrounds...")
