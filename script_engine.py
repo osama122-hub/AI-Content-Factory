@@ -283,6 +283,10 @@ def generate_production_script(
                 '"post_pause" (float 0.25 to 0.55), '
                 '"dialogue" (14-24 words of gripping, emotionally expressive spoken line in ' + language + '), '
                 '"background_prompt" (vivid English cinematic scene description showing action, mood, and lighting, NO text).'
+                "CRITICAL CONTINUITY RULE: Every scene MUST directly respond to the previous scene's exact words and action like a continuous movie dialogue! "
+                "Keep the EXACT same 'location_id' (e.g. 'loc_01') for all lines in the same room/conversation (at least 4-6 scenes per location) so the background stays coherent while characters talk. "
+                "NEVER put bracketed tags like [NARRATOR] or [PAUSE] inside 'dialogue'—put ONLY pure spoken words and natural reactions like (laughs) or (sighs). "
+
             )
 
         ch_data, _ = _call_free_llm(ch_sys, f"Write Section {ch_idx + 1}: {outlines[ch_idx]}", g_key, q_key, p_key)
