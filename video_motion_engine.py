@@ -367,7 +367,8 @@ def _render_story_dialogue_hud(
         odraw.text((text_left_x, cur_y), shaped_line, font=body_font, fill=text_color)
         cur_y += line_step
 
-    return Image.alpha_composite(canvas, overlay).convert("RGB")
+    comp = Image.alpha_composite(canvas, overlay)
+    return comp if bg_img.mode == "RGBA" and bg_img.getpixel((0, 0))[3] == 0 else comp.convert("RGB")
 
 def _render_editorial_table_card(
     visual_img: Image.Image,
