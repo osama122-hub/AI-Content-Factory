@@ -204,8 +204,7 @@ def _apply_atmospheric_fx(base_img: Image.Image, atmosphere: str, phase: int) ->
         for rad in range(180, 30, -30):
             draw.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=(255, 210, 130, 14))
 
-    # Reliable high-resolution atmospheric fallback (never returns a blank flat color box)
-    try:
+     try:
         keywords = re.sub(r"[^a-zA-Z0-9\s]", "", prompt).split()[:4]
         kw_query = ",".join(keywords) if keywords else "cinematic,landscape,moody"
         lorem_url = f"https://loremflickr.com{width}/{height}/{urllib.parse.quote(kw_query)}/all"
@@ -221,6 +220,7 @@ def _apply_atmospheric_fx(base_img: Image.Image, atmosphere: str, phase: int) ->
         ratio = y / max(1, height)
         draw.line([(0, y), (width, y)], fill=(int(18 + 28 * ratio), int(24 + 38 * ratio), int(42 + 48 * ratio), 255))
     return fallback
+
 
 
 def generate_character_portraits(script_data: dict, output_dir: str, api_key: str = "", image_api_key: str = "") -> dict:
