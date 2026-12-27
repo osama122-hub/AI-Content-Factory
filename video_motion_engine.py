@@ -104,29 +104,31 @@ def _generate_via_huggingface(prompt: str, width: int, height: int, hf_token: st
 def _generate_via_gemini_native(prompt: str, width: int, height: int, api_key: str):
     if not api_key:
         return None
-    client = genai.Client(api_key=api_key)
-    aspect_hint = "vertical 9:16" if height > width else ("square 1:1" if height == width else "widescreen 16:9")
-    full_prompt = f"Generate a clean full-bleed illustration ({aspect_hint}) with zero text, zero letters, zero watermarks: {prompt}"
-    for model_name in ("gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"):
-        try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=full_prompt,
-                config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
-            )
-            candidates = getattr(response, "candidates", None) or ()
-            for cand in candidates:
-                content = getattr(cand, "content", None)
-                parts = getattr(content, "parts", None) or ()
-                for part in parts:
-                    inline_data = getattr(part, "inline_data", None)
-                    if inline_data and getattr(inline_data, "data", None):
-                        img = Image.open(io.BytesIO(inline_data.data)).convert("RGBA")
-                        return img.resize((width, height), Image.Resampling.LANCZOS)
-        except Exception:
-            continue
+    try:
+        client = genai.Client(api_key=api_key)
+        aspect_hint = "vertical 9:16" if height > width else ("square 1:1" if height == width else "widescreen 16:9")
+        full_prompt = f"Generate a clean full-bleed illustration ({aspect_hint}) with zero text, zero letters, zero watermarks: {prompt}"
+        for model_name in ("gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=full_prompt,
+                    config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
+                )
+                candidates = getattr(response, "candidates", None) or ()
+                for cand in candidates:
+                    content = getattr(cand, "content", None)
+                    parts = getattr(content, "parts", None) or ()
+                    for part in parts:
+                        inline_data = getattr(part, "inline_data", None)
+                        if inline_data and getattr(inline_data, "data", None):
+                            img = Image.open(io.BytesIO(inline_data.data)).convert("RGBA")
+                            return img.resize((width, height), Image.Resampling.LANCZOS)
+            except Exception:
+                continue
+    except Exception:
+        pass
     return None
-
 
 def _fetch_clean_image(prompt: str, width: int, height: int, seed: int, api_key: str = "", image_api_key: str = "") -> Image.Image:
     clean_img_key = (image_api_key or "").strip().strip("'\"")
@@ -209,7 +211,6 @@ def generate_character_portraits(script_data: dict, output_dir: str, api_key: st
 
     script_data["portrait_images"] = portraits
     return script_data
-
 
 def _render_story_dialogue_hud(bg_img: Image.Image, script_data: dict, scene: dict, visible_dialogue: str) -> Image.Image:
     canvas = bg_img.convert("RGBA")
