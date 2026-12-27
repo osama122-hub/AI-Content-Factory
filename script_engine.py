@@ -49,7 +49,22 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
     errors = list()
     if gemini_key:
         client = genai.Client(api_key=gemini_key)
-        for m in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        candidate_models = ["gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash", "gemini-2.5-flash"]
+        try:
+            live_models = [
+                m.name.replace("models/", "")
+                for m in client.models.list()
+                if "generateContent" in (getattr(m, "supported_actions", None) or ())
+                and ("flash" in m.name.lower() or "pro" in m.name.lower())
+                and "image" not in m.name.lower()
+                and "tts" not in m.name.lower()
+            ]
+            if live_models:
+                candidate_models = live_models[:5]
+        except Exception:
+            pass
+
+        for m in candidate_models:
             try:
                 r = client.models.generate_content(
                     model=m,
@@ -65,7 +80,7 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
                     return _clean_json(r.text), f"Google Gemini ({m})"
             except Exception as e:
                 errors.append(f"Gemini {m}: {str(e)[:80]}")
-                time.sleep(1.0)
+                time.sleep(0.8)
 
     if groq_key:
         try:
@@ -82,36 +97,55 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
                 timeout=55,
             )
             if r.status_code == 200:
-                return _clean_json(r.json()["choices"]["message"]["content"]), "Groq Llama-3.3-70B"
+                return _clean_json(r.json()["choices"][0]["message"]["content"]), "Groq Llama-3.3-70B"
             errors.append(f"Groq HTTP {r.status_code}")
         except Exception as e:
             errors.append(f"Groq: {str(e)[:80]}")
 
-    if img_key and not img_key.startswith("hf_"):
-        p_url = "https://" + "gen.pollinations.ai" + "/v1/chat/completions"
-        p_headers = {"Authorization": f"Bearer {img_key}", "Content-Type": "application/json"}
-    else:
-        p_url = "https://" + "text.pollinations.ai" + "/"
-        p_headers = {"Content-Type": "application/json"}
+    if img_key and img_key.startswith("hf_"):
+        try:
+            hf_url = "https://" + "router.huggingface.co" + "/v1/chat/completions"
+            r = requests.post(
+                hf_url,
+                headers={"Authorization": f"Bearer {img_key}", "Content-Type": "application/json"},
+                json={
+                    "model": "Qwen/Qwen2.5-72B-Instruct",
+                    "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
+                    "temperature": 0.65,
+                    "max_tokens": 4096,
+                },
+                timeout=65,
+            )
+            if r.status_code == 200:
+                return _clean_json(r.json()["choices"][0]["message"]["content"]), "HuggingFace Qwen-72B"
+            errors.append(f"HF Router HTTP {r.status_code}")
+        except Exception as e:
+            errors.append(f"HF Router: {str(e)[:80]}")
 
-    for attempt in range(3):
-        time.sleep(1.5 + attempt * 2)
+    p_url = "https://" + "text.pollinations.ai" + "/"
+    for free_model in ("mistral", "openai-fast", "llama"):
+        time.sleep(1.5)
         try:
             r = requests.post(
                 p_url,
-                headers=p_headers,
-                json={"messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}], "model": "openai", "jsonMode": True},
+                headers={"Content-Type": "application/json"},
+                json={
+                    "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
+                    "model": free_model,
+                    "jsonMode": True,
+                },
                 timeout=75,
             )
             if r.status_code == 200 and r.text:
                 data = r.json() if "choices" in r.text else None
-                raw_out = data["choices"]["message"]["content"] if (isinstance(data, dict) and "choices" in data) else r.text
-                return _clean_json(raw_out), "Pollinations AI"
-            errors.append(f"Pollinations HTTP {r.status_code}")
+                raw_out = data["choices"][0]["message"]["content"] if (isinstance(data, dict) and "choices" in data) else r.text
+                return _clean_json(raw_out), f"Pollinations ({free_model})"
+            errors.append(f"Pollinations {free_model} HTTP {r.status_code}")
         except Exception as e:
-            errors.append(f"Pollinations: {str(e)[:80]}")
+            errors.append(f"Pollinations {free_model}: {str(e)[:80]}")
 
     raise RuntimeError(" | ".join(errors) or "All script generators unavailable.")
+
 
 def generate_production_script(
     idea: str,
