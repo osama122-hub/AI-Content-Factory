@@ -874,20 +874,11 @@ def acquire_scenic_visual_guaranteed(
     gemini_key: str = "",
     hf_token: str = "",
 ) -> tuple:
-    """
-    5-Tier Scenic Visual Cascade (Zero Blank Screens):
-    1) HuggingFace FLUX.1-schnell
-    2) Gemini Native Image Generation (auto-discovered models)
-    3) Pollinations AI (flux / turbo)
-    4) Wikimedia Commons Real Scenic Photography
-    5) Multi-layered Atmospheric Landscape Renderer
-    """
     style_prefix = scene.get("style_prompt") or "cinematic film still, atmospheric lighting"
     world_lock = scene.get("world_setting") or ""
     raw_visual = scene.get("scene_visual") or "misty mountain valley at golden hour"
     full_prompt = f"{style_prefix}, {raw_visual}, {world_lock}, rich scenic composition, no text, no watermark, no close-up talking faces"
 
-    # Tier 1: HuggingFace Inference
     if hf_token and hf_token.startswith("hf_"):
         try:
             client = InferenceClient(token=hf_token)
@@ -897,7 +888,6 @@ def acquire_scenic_visual_guaranteed(
         except Exception:
             pass
 
-    # Tier 2: Gemini Native Image Generation
     if gemini_key:
         try:
             g_client = genai.Client(api_key=gemini_key)
@@ -920,11 +910,11 @@ def acquire_scenic_visual_guaranteed(
         except Exception:
             pass
 
-    # Tier 3: Pollinations AI
     encoded_prompt = urllib.parse.quote(full_prompt[:250])
+    pub_host = "https://" + "image.pollinations.ai"
     for attempt, p_model in enumerate(("flux", "turbo")):
         try:
-            p_url = f"https://pollinations.ai{encoded_prompt}?width={width}&height={int(height*1.08)}&seed={seed+attempt*29}&model={p_model}&nologo=true"
+            p_url = f"{pub_host}/prompt/{encoded_prompt}?width={width}&height={int(height*1.08)}&seed={seed+attempt*29}&model={p_model}&nologo=true"
             r = requests.get(p_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=45)
             if r.status_code == 200 and "image" in r.headers.get("content-type", ""):
                 raw_im = Image.open(io.BytesIO(r.content)).convert("RGB")
@@ -933,23 +923,147 @@ def acquire_scenic_visual_guaranteed(
         except Exception:
             time.sleep(1.0)
 
-    # Tier 4: Wikimedia Commons High-Res Scenic Photography
     kw = scene.get("search_keywords") or raw_visual
     wiki_photo = _fetch_wikimedia_scenic_photo(kw, width, height)
     if wiki_photo is not None:
         return wiki_photo, "Wikimedia Scenic Photo"
 
-    # Tier 5: Procedural Atmospheric Landscape
     return _render_procedural_scenic_landscape(width, height, seed, scene.get("music_mood", "emotional")), "Atmospheric Scenic Render"
 
 def compose_scenic_story_frame(bg_img: Image.Image, narration: str, hook_text: str, is_vertical: bool) -> Image.Image:
-    """Composites clean cinema subtitles and optional opening hook onto the scenic visual (zero character boxes)."""
     canvas = bg_img.convert("RGBA")
     w, h = canvas.size
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
-    # Subtle top vignette + optional opening hook pill
     if hook_text:
         h_font = _load_font(22 if is_vertical else 21, bold=True)
         clean_hook = sanitize_spoken_prose(hook_text).upper()[:54]
+        hb = draw.textbbox((0, 0), clean_hook, font=h_font)
+        hw = min(w - 60, (hb[2] - hb[0]) + 44)
+        hx1 = (w - hw) // 2
+        hy1 = 44 if is_vertical else 28
+        draw.rounded_rectangle((hx1, hy1, hx1 + hw, hy1 + 46), radius=12, fill=(10, 15, 28, 205), outline=(251, 191, 36, 220), width=2)
+        draw.text((hx1 + 22, hy1 + 11), clean_hook, font=h_font, fill=(255, 255, 255, 255))
+
+    grad_h = int(h * 0.34)
+    for i in range(grad_h):
+        alpha = int(220 * (i / grad_h))
+        y_pos = h - grad_h + i
+        draw.line([(0, y_pos), (w, y_pos)], fill=(8, 12, 22, alpha))
+
+    cap_font = _load_font(28 if is_vertical else 26, bold=True)
+    clean_caption = sanitize_spoken_prose(narration)
+    lines = textwrap.wrap(clean_caption, width=28 if is_vertical else 54)[:4]
+
+    cur_y = h - int(h * (0.23 if is_vertical else 0.19))
+    step_y = 38 if is_vertical else 36
+    for ln in lines:
+        lb = draw.textbbox((0, 0), ln, font=cap_font)
+        lw = lb[2] - lb[0]
+        lx = (w - lw) // 2
+        draw.text((lx + 2, cur_y + 2), ln, font=cap_font, fill=(0, 0, 0, 230))
+        draw.text((lx, cur_y), ln, font=cap_font, fill=(248, 250, 252, 255))
+        cur_y += step_y
+
+    return Image.alpha_composite(canvas, overlay).convert("RGB")
+
+def compose_editorial_table_frame(bg_img: Image.Image, scene: dict, idx: int, total: int, is_square: bool) -> Image.Image:
+    w, h = (1080, 1080) if is_square else (1280, 720)
+    bg_color = (248, 250, 252) if is_square else (13, 19, 33)
+    hdr_color = (15, 23, 42) if is_square else (30, 58, 138)
+    canvas = Image.new("RGB", (w, h), bg_color)
+    draw = ImageDraw.Draw(canvas)
+
+    hdr_h = 108
+    draw.rectangle((0, 0, w, hdr_h), fill=hdr_color)
+    draw.rectangle((0, hdr_h, w, hdr_h + 4), fill=(56, 189, 248))
+
+    f_badge = _load_font(17, bold=True)
+    f_title = _load_font(30, bold=True)
+    draw.text((40, 18), f"SLIDE {idx:02d} / {total:02d}", font=f_badge, fill=(125, 211, 252))
+    draw.text((40, 48), str(scene.get("headline") or f"Insight #{idx}")[:48], font=f_title, fill=(255, 255, 255))
+
+    if is_square:
+        vis = bg_img.resize((w - 80, 350), Image.Resampling.LANCZOS)
+        canvas.paste(vis, (40, hdr_h + 24))
+        tx1, ty1, tx2, ty2 = 40, hdr_h + 394, w - 40, h - 76
+    else:
+        vis = bg_img.resize((490, h - hdr_h - 104), Image.Resampling.LANCZOS)
+        canvas.paste(vis, (40, hdr_h + 26))
+        tx1, ty1, tx2, ty2 = 555, hdr_h + 26, w - 40, h - 78
+
+    headers = list(scene.get("table_headers") or ("Dimension", "Key Insight"))[:3]
+    rows = list(scene.get("table_rows") or (("Core Driver", sanitize_spoken_prose(scene.get("narration", ""))[:36]),))[:3]
+    cols = max(1, len(headers))
+    cw = (tx2 - tx1) // cols
+    rh = min(92, (ty2 - ty1) // (len(rows) + 1))
+
+    f_th = _load_font(20, bold=True)
+    f_td = _load_font(18, bold=False)
+    draw.rounded_rectangle((tx1, ty1, tx2, ty1 + rh - 6), radius=10, fill=(37, 99, 235))
+    for c_i, h_txt in enumerate(headers):
+        draw.text((tx1 + c_i * cw + 14, ty1 + 16), str(h_txt)[:22], font=f_th, fill=(255, 255, 255))
+
+    for r_i, row in enumerate(rows):
+        ry = ty1 + (r_i + 1) * rh
+        r_fill = (255, 255, 255) if is_square else (24, 34, 54)
+        t_fill = (15, 23, 42) if is_square else (241, 245, 249)
+        draw.rounded_rectangle((tx1, ry, tx2, ry + rh - 6), radius=8, fill=r_fill, outline=(148, 163, 184), width=1)
+        for c_i in range(cols):
+            cell_txt = textwrap.fill(str(row[c_i]) if c_i < len(row) else "—", width=max(12, cw // 12))
+            draw.text((tx1 + c_i * cw + 14, ry + 13), cell_txt, font=f_td, fill=t_fill)
+
+    takeaway = str(scene.get("key_takeaway") or "").strip()
+    if takeaway:
+        draw.rectangle((0, h - 56, w, h), fill=hdr_color)
+        draw.text((40, h - 39), f"TAKEAWAY: {takeaway[:75]}", font=_load_font(18, bold=True), fill=(110, 231, 183))
+
+    return canvas
+
+with st.sidebar:
+    st.header("1. Studio Format")
+    selected_mode = st.selectbox("Select Format", tuple(STUDIO_MODES.keys()))
+    mode_cfg = STUDIO_MODES[selected_mode]
+    st.info(mode_cfg["description"])
+
+    st.header("2. Duration & Style")
+    if mode_cfg["is_static"]:
+        slide_count = st.slider("LinkedIn Slides Count", 3, 8, 5)
+        target_minutes = 1.0
+    else:
+        slide_count = 5
+        target_minutes = st.selectbox("Target Video Length (Minutes)", (0.5, 1.0, 2.0, 5.0, 10.0, 15.0), index=1)
+
+    art_style = st.selectbox("Visual Art Direction", tuple(VISUAL_ART_STYLES.keys()))
+    voice_profile = st.selectbox("3. Emotional Narrator Voice", tuple(NARRATOR_VOICE_PROFILES.keys()))
+    enable_score = st.checkbox("Continuous Sidechain Musical Score", value=True, disabled=mode_cfg["is_static"])
+
+    with st.expander("API Keys (Optional)"):
+        gemini_key = st.text_input("Gemini API Key", value=os.environ.get("GEMINI_API_KEY", ""), type="password")
+        groq_key = st.text_input("Groq API Key", value=os.environ.get("GROQ_API_KEY", ""), type="password")
+        hf_token = st.text_input("HuggingFace Token (hf_...)", value=os.environ.get("IMAGE_API_KEY", ""), type="password")
+
+idea_input = st.text_area(
+    "Enter your story idea, documentary topic, or LinkedIn brief:",
+    height=95,
+    placeholder="e.g., On a remote island lighthouse in 1924, an aging keeper hears a mysterious radio signal coming from beneath the frozen sea...",
+)
+
+if st.button("🚀 Generate Complete Production", type="primary", use_container_width=True):
+    if not idea_input.strip():
+        st.warning("Please enter a story or topic first.")
+        st.stop()
+
+    work_dir = os.path.abspath("studio_productions")
+    os.makedirs(work_dir, exist_ok=True)
+    progress_bar = st.progress(4, text="Step 1/4: Architecting connected story & visual blueprint...")
+    status_log = st.empty()
+
+    try:
+        lang_selected = NARRATOR_VOICE_PROFILES[voice_profile]["language"]
+        plan = build_connected_production_script(
+            idea=idea_input.strip(),
+            mode_name=selected_mode,
+            art_style_name=art_style,
+            language=lang_selected,
