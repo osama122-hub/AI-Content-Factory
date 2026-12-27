@@ -37,7 +37,7 @@ EXPRESSION_PROMPTS = {
 }
 
 
-def get_resolution(aspect_ratio: str) -> tuple[int, int]:
+def get_resolution(aspect_ratio: str) -> tuple:
     if aspect_ratio == "9:16":
         return (720, 1280)
     elif aspect_ratio == "1:1":
@@ -46,7 +46,7 @@ def get_resolution(aspect_ratio: str) -> tuple[int, int]:
 
 
 def _shape_text(text: str, language: str = "English") -> str:
-    clean = re.sub(r"\[[^\]]+\]|\*[^*]+\*", "", str(text or "")).strip()
+    clean = re.sub(r"\([^)]+\)|\*[^*]+\*", "", str(text or "")).strip()
     if not clean:
         return ""
     if language == "Urdu" or any("\u0600" <= ch <= "\u06FF" for ch in clean):
@@ -168,7 +168,6 @@ def _fetch_clean_image(prompt: str, width: int, height: int, seed: int, api_key:
         draw.line([(0, y), (width, y)], fill=(int(18 + 25 * ratio), int(24 + 35 * ratio), int(42 + 45 * ratio), 255))
     return fallback
 
-
 def generate_character_portraits(script_data: dict, output_dir: str, api_key: str = "", image_api_key: str = "") -> dict:
     os.makedirs(output_dir, exist_ok=True)
     if script_data.get("is_explainer") or script_data.get("is_static"):
@@ -225,6 +224,151 @@ def _render_story_dialogue_hud(bg_img: Image.Image, script_data: dict, scene: di
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     odraw = ImageDraw.Draw(overlay)
 
-    odraw.rounded_rectangle([box_x1, box_y1, box_x2, box_y2], radius=22, fill=(12, 16, 26, 224), outline=(*accent, 235), width=3)
+    odraw.rounded_rectangle((box_x1, box_y1, box_x2, box_y2), radius=22, fill=(12, 16, 26, 224), outline=(*accent, 235), width=3)
 
     portraits = script_data.get("portrait_images") or {}
+    portrait_path = portraits.get(f"{speaker}::{expr}") or portraits.get(f"{speaker}::neutral")
+    text_left_x = box_x1 + 26
+
+    if portrait_path and os.path.exists(portrait_path):
+        pad = 16
+        av_size = box_h - (pad * 2)
+        av_x = box_x1 + pad
+        av_y = box_y1 + pad
+        avatar = Image.open(portrait_path).convert("RGBA").resize((av_size, av_size), Image.Resampling.LANCZOS)
+
+        mask = Image.new("L", (av_size, av_size), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, av_size, av_size), radius=16, fill=255)
+        overlay.paste(avatar, (av_x, av_y), mask)
+        odraw.rounded_rectangle((av_x, av_y, av_x + av_size, av_y + av_size), radius=16, outline=(*accent, 255), width=3)
+        text_left_x = av_x + av_size + 22
+
+    name_font = _load_font(23 if is_vertical else 25, bold=True, language=language)
+    tag_font = _load_font(15 if is_vertical else 17, bold=True, language="English")
+    body_font = _load_font(23 if is_vertical else 25, bold=False, language=language)
+
+    pill_h = 38
+    pill_y1 = box_y1 - (pill_h // 2)
+    shaped_speaker = _shape_text(speaker.upper(), language)
+    name_bbox = odraw.textbbox((0, 0), shaped_speaker, font=name_font)
+    pill_w = (name_bbox[2] - name_bbox[0]) + 36
+    odraw.rounded_rectangle((text_left_x, pill_y1, text_left_x + pill_w, pill_y1 + pill_h), radius=12, fill=(*accent, 255))
+    odraw.text((text_left_x + 18, pill_y1 + 5), shaped_speaker, font=name_font, fill=(15, 18, 25, 255))
+
+    if emotion and emotion != "default":
+        odraw.text((text_left_x + pill_w + 16, pill_y1 + 9), f"● {emotion.upper()}", font=tag_font, fill=(*accent, 240))
+
+    avail_px = (box_x2 - 24) - text_left_x
+    avg_char_w = 12 if is_vertical else 13
+    wrap_cols = max(22, int(avail_px / avg_char_w))
+    clean_vis = re.sub(r"\([^)]+\)|\*[^*]+\*", "", visible_dialogue).strip()
+    raw_lines = textwrap.wrap(clean_vis, width=wrap_cols)[:4]
+
+    cur_y = box_y1 + 32
+    line_step = 32 if is_vertical else 36
+    for line in raw_lines:
+        shaped_line = _shape_text(line, language)
+        odraw.text((text_left_x, cur_y), shaped_line, font=body_font, fill=(245, 248, 255, 255))
+        cur_y += line_step
+
+    return Image.alpha_composite(canvas, overlay).convert("RGB")
+
+
+def _render_table_presentation_card(visual_img: Image.Image, script_data: dict, scene: dict, slide_idx: int, total_slides: int) -> Image.Image:
+    w, h = get_resolution(script_data.get("aspect_ratio", "16:9"))
+    is_square = (w == h)
+    language = script_data.get("language", "English")
+
+    canvas = Image.new("RGBA", (w, h), (13, 18, 30, 255))
+    draw = ImageDraw.Draw(canvas)
+
+    pad = 44 if is_square else 40
+    header_h = 110 if is_square else 95
+    draw.rectangle((0, 0, w, header_h), fill=(20, 28, 46, 255))
+    draw.line([(0, header_h), (w, header_h)], fill=(56, 189, 248, 255), width=3)
+
+    badge_font = _load_font(18, bold=True, language="English")
+    title_font = _load_font(30 if is_square else 32, bold=True, language=language)
+    headline = _shape_text(scene.get("headline") or f"Key Insight #{slide_idx}", language)
+
+    draw.text((pad, 18), f"SLIDE {slide_idx:02d} / {total_slides:02d}  •  {script_data.get('title', 'Visual Brief').upper()[:42]}", font=badge_font, fill=(56, 189, 248, 255))
+    draw.text((pad, 46), headline[:48], font=title_font, fill=(248, 250, 252, 255))
+
+    content_y1 = header_h + 26
+    content_y2 = h - 78
+
+    if is_square:
+        vis_h = int((content_y2 - content_y1) * 0.42)
+        vis_w = w - (pad * 2)
+        vis_resized = visual_img.convert("RGBA").resize((vis_w, vis_h), Image.Resampling.LANCZOS)
+        canvas.paste(vis_resized, (pad, content_y1))
+        draw.rectangle((pad, content_y1, pad + vis_w, content_y1 + vis_h), outline=(51, 65, 85, 255), width=2)
+        tbl_x1, tbl_y1 = pad, content_y1 + vis_h + 22
+        tbl_x2, tbl_y2 = w - pad, content_y2
+    else:
+        mid_x = int(w * 0.43)
+        vis_w = mid_x - pad - 16
+        vis_h = content_y2 - content_y1
+        vis_resized = visual_img.convert("RGBA").resize((vis_w, vis_h), Image.Resampling.LANCZOS)
+        canvas.paste(vis_resized, (pad, content_y1))
+        draw.rectangle((pad, content_y1, pad + vis_w, content_y1 + vis_h), outline=(51, 65, 85, 255), width=2)
+        tbl_x1, tbl_y1 = mid_x + 12, content_y1
+        tbl_x2, tbl_y2 = w - pad, content_y2
+
+    headers = list(scene.get("table_headers") or ("Metric / Aspect", "Key Details"))[:3]
+    rows = list(scene.get("table_rows") or (("Core Concept", scene.get("dialogue", "Structured overview")[:40]),))[:4]
+    num_cols = max(1, len(headers))
+    num_rows = len(rows) + 1
+
+    tbl_w = tbl_x2 - tbl_x1
+    tbl_h = tbl_y2 - tbl_y1
+    col_w = tbl_w // num_cols
+    row_h = min(84, tbl_h // max(2, num_rows))
+
+    th_font = _load_font(20, bold=True, language=language)
+    td_font = _load_font(18, bold=False, language=language)
+
+    draw.rounded_rectangle((tbl_x1, tbl_y1, tbl_x2, tbl_y1 + row_h), radius=10, fill=(30, 58, 138, 255))
+    for c_idx, h_text in enumerate(headers):
+        cx = tbl_x1 + (c_idx * col_w) + 14
+        draw.text((cx, tbl_y1 + (row_h // 2) - 11), _shape_text(str(h_text)[:24], language), font=th_font, fill=(255, 255, 255, 255))
+
+    for r_idx, row in enumerate(rows):
+        ry = tbl_y1 + ((r_idx + 1) * row_h)
+        bg_col = (22, 30, 48, 255) if r_idx % 2 == 0 else (28, 38, 60, 255)
+        draw.rectangle((tbl_x1, ry, tbl_x2, ry + row_h - 4), fill=bg_col, outline=(51, 65, 85, 255), width=1)
+        for c_idx in range(num_cols):
+            cell_val = str(row[c_idx]) if c_idx < len(row) else "—"
+            cx = tbl_x1 + (c_idx * col_w) + 14
+            wrapped_cell = textwrap.fill(cell_val, width=max(12, col_w // 12))
+            shaped_cell = "\n".join(_shape_text(ln, language) for ln in wrapped_cell.splitlines())
+            draw.text((cx, ry + 12), shaped_cell, font=td_font, fill=(226, 232, 240, 255))
+
+    takeaway = _shape_text(scene.get("key_takeaway") or script_data.get("synopsis", "")[:80], language)
+    foot_font = _load_font(19, bold=True, language=language)
+    draw.rectangle((0, h - 58, w, h), fill=(15, 23, 42, 255))
+    draw.text((pad, h - 41), f"💡 {takeaway[:78]}", font=foot_font, fill=(52, 211, 153, 255))
+
+    return canvas.convert("RGB")
+
+
+def generate_visual_assets_and_clips(
+    script_data: dict,
+    output_dir: str,
+    api_key: str = "",
+    image_api_key: str = "",
+    progress_callback=None,
+) -> dict:
+    os.makedirs(output_dir, exist_ok=True)
+    scenes = list(script_data.get("scenes") or ())
+    width, height = get_resolution(script_data.get("aspect_ratio", "16:9"))
+    style_prefix = script_data.get("style_prefix", "Cinematic illustration")
+    lighting_lock = script_data.get("lighting_lock", "cinematic lighting")
+    base_seed = script_data.get("master_seed") or random.randint(10000, 89999)
+    is_static = script_data.get("is_static", False)
+    is_explainer = script_data.get("is_explainer", False)
+
+    location_cache = {}
+    slide_paths = list()
+
+    for idx, scene in enumerate(scenes):
