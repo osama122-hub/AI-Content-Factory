@@ -363,3 +363,53 @@ if st.button("🚀 Create Complete Production", type="primary", use_container_wi
                 mp3_path = os.path.join(work_dir, f"vox_{num:02d}.mp3")
                 dur = synthesize_voice(sc.get("narration", ""), sc.get("emotion", "warm"), voice_choice, mp3_path)
                 total_dur += dur
+                clip_mp4 = os.path.join(work_dir, f"clip_{num:02d}.mp4")
+
+                vf = f"scale={int(w*1.08)}:{int(h*1.08)},zoompan=z='min(zoom+0.0006,1.06)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={int(dur*24)}:s={w}x{h}:fps=24,format=yuv420p"
+                subprocess.run(
+                    ("ffmpeg", "-y", "-loop", "1", "-i", png_path, "-i", mp3_path, "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", "-t", str(dur), clip_mp4),
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+                )
+                clip_list.append(os.path.abspath(clip_mp4).replace(chr(92), "/"))
+
+        if cfg["static"]:
+            zip_out = os.path.join(work_dir, "linkedin_slides.zip")
+            with zipfile.ZipFile(zip_out, "w") as zf:
+                for sp in slide_files:
+                    zf.write(sp, os.path.basename(sp))
+            prog.progress(100, text="Done!")
+            st.success(f"💼 LinkedIn Visual Deck Ready: **{plan.get('title', 'Visual Post')}**")
+            with open(zip_out, "rb") as f:
+                st.download_button("⬇️ Download All Slides (ZIP)", f, "linkedin_slides.zip", "application/zip", type="primary")
+            cols = st.columns(min(3, len(slide_files)))
+            for i, sp in enumerate(slide_files):
+                cols[i % len(cols)].image(sp, caption=f"Slide {i+1}", use_container_width=True)
+        else:
+            prog.progress(92, text="Combining scenes & mastering audio...")
+            concat_txt = os.path.join(work_dir, "concat.txt")
+            with open(concat_txt, "w", encoding="utf-8") as cf:
+                for cp in clip_list:
+                    cf.write(f"file '{cp}'\n")
+
+            merged_mp4 = os.path.join(work_dir, "merged.mp4")
+            subprocess.run(("ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-c", "copy", merged_mp4), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
+            final_mp4 = os.path.join(work_dir, "final_story.mp4")
+            if add_bgm:
+                bgm_wav = os.path.join(work_dir, "bgm.wav")
+                make_ambient_music(total_dur + 1.0, bgm_wav)
+                subprocess.run(
+                    ("ffmpeg", "-y", "-i", merged_mp4, "-i", bgm_wav, "-filter_complex", "[0:a]volume=1.4[v];[1:a]volume=0.15[m];[v][m]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", final_mp4),
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+                )
+            else:
+                os.replace(merged_mp4, final_mp4)
+
+            prog.progress(100, text="Complete!")
+            st.success(f"🎉 Video Ready: **{plan.get('title', 'Story')}**")
+            st.video(final_mp4)
+            with open(final_mp4, "rb") as vf:
+                st.download_button("⬇️ Download Final MP4", vf, "final_story.mp4", "video/mp4", type="primary")
+
+    except Exception as err:
+        st.error(f"Stopped: {err}")
