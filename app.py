@@ -205,5 +205,6 @@ if full_render_clicked and "script_data" in st.session_state:
         st.rerun()
 
     except Exception as e:
-    st.error(f"Render paused/stopped: {e}...")
-
+        import traceback
+        st.error(f"Render paused/stopped: {e}")
+        st.code(traceback.format_exc())
