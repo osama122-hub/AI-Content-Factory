@@ -381,6 +381,11 @@ def generate_visual_assets_and_clips(
 
     for idx, scene in enumerate(scenes):
         scene_num = scene["scene_number"]
+        if not scene.get("audio_path"):
+            scene["audio_path"] = os.path.join(output_dir, f"scene_{scene_num:03d}_voice.mp3")
+        if not os.path.exists(scene["audio_path"]) and not is_static:
+            subprocess.run(("ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "3.0", "-c:a", "libmp3lame", scene["audio_path"]), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
         clip_path = os.path.join(output_dir, f"scene_{scene_num:03d}_clip.mp4")
         frame_path = os.path.join(output_dir, f"frame_{scene_num:03d}.png")
 
