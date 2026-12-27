@@ -7,14 +7,33 @@ import requests
 from google import genai
 from google.genai import types
 
-CONTENT_BLUEPRINTS = {
-    "AI Short Film / Cinema Drama": "Rich multi-act cinema drama with deep character arcs, emotional dialogue, rising conflict, climax, and full resolution.",
-    "Brand Commercial / Product Ad": "High-impact commercial storytelling: hook, relatable problem, product hero showcase, social proof, and strong call-to-action.",
-    "3D Pixar / Disney Style Animation": "Expressive 3D animated storytelling with charming characters, whimsical world-building, comedic/heartwarming beats, and joyful payoff.",
-    "2D Cartoon / Anime Action": "Dynamic anime/cartoon storytelling with intense rivals, dramatic angles, power-ups, and decisive climax.",
-    "YouTube Documentary / Long-Form Story": "Engaging deep-dive narrative structured into clear chapters with vivid historical/visual scenes and compelling narration.",
-    "Corporate / Tech Explainer": "Clear, authoritative walkthrough of a problem, breakthrough technology, live use cases, and future impact.",
+PORTAL_MODES = {
+    "🎬 YouTube Long-Form Story (10–30 Min)": {
+        "aspect_ratio": "16:9",
+        "is_static": False,
+        "is_explainer": False,
+        "desc": "Multi-chapter 16:9 storytelling with changing scene backgrounds, character portraits inside a dialogue box, emotional voices, and mood-matched music.",
+    },
+    "📱 Instagram Reel (30s–90s Vertical)": {
+        "aspect_ratio": "9:16",
+        "is_static": False,
+        "is_explainer": False,
+        "desc": "Fast-paced 9:16 vertical storytelling with punchy hooks, natural laughing/crying/dramatic acting, and dynamic background music.",
+    },
+    "📊 Explainer Video (Visuals + Data Tables)": {
+        "aspect_ratio": "16:9",
+        "is_static": False,
+        "is_explainer": True,
+        "desc": "Clear concept illustrations paired with structured comparison tables, slide headlines, and authoritative voice narration.",
+    },
+    "💼 LinkedIn Visual Design (Carousel / Infographic)": {
+        "aspect_ratio": "1:1",
+        "is_static": True,
+        "is_explainer": True,
+        "desc": "Zero-video executive visual design: generates high-impact multi-slide LinkedIn infographic cards with custom AI visuals and structured tables.",
+    },
 }
+
 
 def _clean_json(raw_text: str) -> dict:
     cleaned = re.sub(r"^```json\s*|\s*```$", "", raw_text.strip(), flags=re.MULTILINE).strip()
@@ -23,16 +42,22 @@ def _clean_json(raw_text: str) -> dict:
         cleaned = cleaned[s : e + 1]
     return json.loads(cleaned)
 
+
 def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq_key: str = "", img_key: str = "") -> tuple[dict, str]:
-    errors = list()
+    errors = []
     if gemini_key:
         client = genai.Client(api_key=gemini_key)
-        for m in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"):
+        for m in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
             try:
                 r = client.models.generate_content(
                     model=m,
                     contents=user_prompt,
-                    config=types.GenerateContentConfig(system_instruction=sys_prompt, temperature=0.65, max_output_tokens=8192, response_mime_type="application/json"),
+                    config=types.GenerateContentConfig(
+                        system_instruction=sys_prompt,
+                        temperature=0.65,
+                        max_output_tokens=8192,
+                        response_mime_type="application/json",
+                    ),
                 )
                 if r and r.text:
                     return _clean_json(r.text), f"Google Gemini ({m})"
@@ -41,12 +66,16 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
                 time.sleep(1.0)
 
     if groq_key:
-        url = "https://" + "api." + "groq.com" + "/openai/v1/chat/completions"
         try:
             r = requests.post(
-                url,
+                "https://groq.com",
                 headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
-                json={"model": "llama-3.3-70b-versatile", "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}], "temperature": 0.65, "response_format": {"type": "json_object"}},
+                json={
+                    "model": "llama-3.3-70b-versatile",
+                    "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
+                    "temperature": 0.65,
+                    "response_format": {"type": "json_object"},
+                },
                 timeout=55,
             )
             if r.status_code == 200:
@@ -56,14 +85,14 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
             errors.append(f"Groq: {str(e)[:80]}")
 
     if img_key and not img_key.startswith("hf_"):
-        p_url = "https://" + "gen." + "pollinations.ai" + "/v1/chat/completions"
+        p_url = "https://pollinations.ai"
         p_headers = {"Authorization": f"Bearer {img_key}", "Content-Type": "application/json"}
     else:
-        p_url = "https://" + "text." + "pollinations.ai/"
+        p_url = "https://pollinations.ai"
         p_headers = {"Content-Type": "application/json"}
 
     for attempt in range(3):
-        time.sleep(2 + attempt * 2)
+        time.sleep(1.5 + attempt * 2)
         try:
             r = requests.post(
                 p_url,
@@ -81,13 +110,14 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
 
     raise RuntimeError(" | ".join(errors) or "All script generators unavailable.")
 
+
 def generate_production_script(
     idea: str,
+    portal_mode: str,
     style: str = "Vibrant 3D Pixar-style animation",
-    content_type: str = "AI Short Film / Cinema Drama",
     language: str = "English",
-    aspect_ratio: str = "16:9",
     target_minutes: float = 1.0,
+    slide_count: int = 5,
     api_key: str = "",
     groq_api_key: str = "",
     image_api_key: str = "",
@@ -97,55 +127,74 @@ def generate_production_script(
     q_key = (groq_api_key or os.environ.get("GROQ_API_KEY") or "").strip().strip("'\"")
     p_key = (image_api_key or os.environ.get("IMAGE_API_KEY") or "").strip().strip("'\"")
 
-    total_scenes = max(5, min(180, int(round(target_minutes * 10))))
-    chapters = max(1, math.ceil(total_scenes / 10))
-    scenes_per_chapter = math.ceil(total_scenes / chapters)
-    arc_desc = CONTENT_BLUEPRINTS.get(content_type, CONTENT_BLUEPRINTS["AI Short Film / Cinema Drama"])
+    mode_cfg = PORTAL_MODES[portal_mode]
+    is_static = mode_cfg["is_static"]
+    is_explainer = mode_cfg["is_explainer"]
+    aspect_ratio = mode_cfg["aspect_ratio"]
+
+    if is_static:
+        total_scenes = max(3, min(10, slide_count))
+        chapters = 1
+        scenes_per_chapter = total_scenes
+    else:
+        total_scenes = max(5, min(150, int(round(target_minutes * 8))))
+        chapters = max(1, math.ceil(total_scenes / 10))
+        scenes_per_chapter = math.ceil(total_scenes / chapters)
 
     bible_sys = (
-        f"You are a Master Film Showrunner. Expand the user's idea into a {chapters}-chapter production bible for a {target_minutes}-minute {content_type} in {language}. "
-        f"Format: {arc_desc}. Style: {style}. Return ONLY valid JSON with keys: "
-        '"title", "synopsis", "style_prefix", "lighting_lock", "landmark_lock", "color_grade", '
-        '"characters" (dict of Name -> exact numeric age, face, fixed hair cut, fixed outfit), '
-        '"character_genders" (dict of Name -> "male" or "female"), "chapter_outlines" (list of strings).'
+        f"You are an Executive Creative Director. Plan a {portal_mode} production in {language} with visual style '{style}'. "
+        'Return ONLY valid JSON with keys: "title", "synopsis", "style_prefix", "lighting_lock", '
+        '"characters" (dict of CharacterName -> concise visual portrait description; use {"Host": "confident modern presenter"} if Explainer/LinkedIn), '
+        '"character_genders" (dict of CharacterName -> "male" or "female"), '
+        '"chapter_outlines" (list of strings).'
     )
     if progress_callback:
-        progress_callback(f"Planning {chapters}-chapter story architecture ({total_scenes} total scenes)...")
+        progress_callback(f"Planning {portal_mode} blueprint ({total_scenes} {'slides' if is_static else 'scenes'})...")
 
-    bible, engine_name = _call_free_llm(bible_sys, f"Create a {chapters}-chapter story bible for: {idea}", g_key, q_key, p_key)
-    bible["content_type"] = content_type
+    bible, engine_name = _call_free_llm(bible_sys, f"Create production blueprint for: {idea}", g_key, q_key, p_key)
+    bible["portal_mode"] = portal_mode
+    bible["is_static"] = is_static
+    bible["is_explainer"] = is_explainer
     bible["language"] = language
     bible["aspect_ratio"] = aspect_ratio
     bible["script_engine_used"] = engine_name
 
-    outlines = list(bible.get("chapter_outlines") or ())
+    outlines = list(bible.get("chapter_outlines") or [])
     while len(outlines) < chapters:
-        outlines.append(f"Part {len(outlines) + 1} continuation and climax progression of {idea}")
+        outlines.append(f"Part {len(outlines) + 1}: {idea}")
 
-    all_scenes = list()
+    all_scenes = []
     scene_counter = 1
 
     for ch_idx in range(chapters):
         if progress_callback:
-            progress_callback(f"Writing Chapter {ch_idx + 1}/{chapters} screenplay...")
+            progress_callback(f"Writing {'Visual Slide Deck' if is_static else f'Chapter {ch_idx + 1}/{chapters}'}...")
 
-        ch_sys = (
-            f"Write Chapter {ch_idx + 1} of {chapters} for '{bible.get('title', 'Story')}' ({content_type}, {language}). "
-            f"Cast List: {json.dumps(bible.get('characters', {}))}. "
-            f"Write {scenes_per_chapter} sequential scenes (12-20 words of spoken dialogue per scene in {language}; visual prompts in English). "
-            "CRITICAL: Every single scene MUST feature a named character from the Cast List ('on_screen_subject') visibly acting in the scene—never empty scenery. "
-            'Return ONLY valid JSON with key "scenes" containing objects with keys: '
-            '"shot_mode" ("CHARACTER_ACTION" or "DIALOGUE_ACTING"), "active_speaker", "on_screen_subject", '
-            '"location_setting", "setting_type" ("INDOOR_INTERIOR" or "OUTDOOR_EXTERIOR"), '
-            '"required_color_cue" ("crimson_red_sky", "warm_amber_glow", or "none"), "gender" ("male" or "female"), '
-            '"emotion", "post_pause" (0.35), "sfx_mood", "beat_sfx", "environment_fx", "dialogue", "action_verb".'
-        )
-        ch_data, _ = _call_free_llm(ch_sys, f"Chapter {ch_idx + 1} Outline: {outlines[ch_idx]}", g_key, q_key, p_key)
-        for sc in list(ch_data.get("scenes") or ()):
-            sc["scene_number"] = scene_counter
-            sc["chapter"] = ch_idx + 1
-            all_scenes.append(sc)
-            scene_counter += 1
-
-    bible["scenes"] = all_scenes
-    return bible
+        if is_explainer or is_static:
+            ch_sys = (
+                f"Write {scenes_per_chapter} structured visual presentation {'slides' if is_static else 'scenes'} in {language} for '{bible.get('title', 'Presentation')}'. "
+                "Every item MUST explain a concrete concept, show an exact visual prompt in English ('background_prompt'), and include a crisp comparison/summary table ('table_headers' and 'table_rows'). "
+                'Return ONLY valid JSON with key "scenes" containing objects with keys: '
+                '"headline" (short punchy title, max 7 words), '
+                '"location_id" (unique id like "slide_01", "slide_02"), '
+                '"active_speaker" ("Host"), "gender" ("male" or "female"), '
+                '"emotion" (one of: "cheerful", "excited", "calm", "dramatic", "urgent"), '
+                '"sfx_mood" (one of: "corporate", "uplifting", "calm", "tense"), '
+                '"dialogue" (spoken narration in ' + language + ', 15-24 words; empty string if static LinkedIn), '
+                '"background_prompt" (exact visual illustration of the concept/object in English, zero text inside image), '
+                '"table_headers" (list of 2 to 3 short column headers in ' + language + '), '
+                '"table_rows" (list of 3 to 4 rows, each a list matching table_headers length, concise 2-5 word cells in ' + language + '), '
+                '"key_takeaway" (1 crisp bottom takeaway badge in ' + language + ').'
+            )
+        else:
+            ch_sys = (
+                f"Write Chapter {ch_idx + 1} of {chapters} for '{bible.get('title', 'Story')}' in {language}. "
+                f"Characters: {json.dumps(bible.get('characters', {}))}. "
+                f"Write {scenes_per_chapter} sequential scenes. Remember: characters appear as reactive portraits inside a dialogue box over rich changing scene backgrounds! "
+                "Make dialogue deeply emotional and human—use natural vocal cues like [laughs], [sobs], [sighs], [gasps] where fitting. "
+                "Reuse the same 'location_id' (e.g. 'loc_01') when consecutive lines stay in the exact same room/setting, and change 'location_id' whenever the setting changes. "
+                'Return ONLY valid JSON with key "scenes" containing objects with keys: '
+                '"location_id" (string like "loc_01", "loc_02"), '
+                '"active_speaker" (exact character name from Characters dict, or "Narrator"), '
+                '"gender" ("male" or "female"), '
+                '"emotion" (MUST pick strongest match: "laughing", "giggling", "crying", "heartbroken", "excited", "angry", "dramatic", "urgent", "cheerful", "calm", "whisper"), '
