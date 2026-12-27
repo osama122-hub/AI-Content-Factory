@@ -82,7 +82,7 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
                 timeout=55,
             )
             if r.status_code == 200:
-                return _clean_json(r.json()["choices"][0]["message"]["content"]), "Groq Llama-3.3-70B"
+                return _clean_json(r.json()["choices"]["message"]["content"]), "Groq Llama-3.3-70B"
             errors.append(f"Groq HTTP {r.status_code}")
         except Exception as e:
             errors.append(f"Groq: {str(e)[:80]}")
@@ -105,14 +105,13 @@ def _call_free_llm(sys_prompt: str, user_prompt: str, gemini_key: str = "", groq
             )
             if r.status_code == 200 and r.text:
                 data = r.json() if "choices" in r.text else None
-                raw_out = data["choices"][0]["message"]["content"] if (isinstance(data, dict) and "choices" in data) else r.text
+                raw_out = data["choices"]["message"]["content"] if (isinstance(data, dict) and "choices" in data) else r.text
                 return _clean_json(raw_out), "Pollinations AI"
             errors.append(f"Pollinations HTTP {r.status_code}")
         except Exception as e:
             errors.append(f"Pollinations: {str(e)[:80]}")
 
     raise RuntimeError(" | ".join(errors) or "All script generators unavailable.")
-
 
 def generate_production_script(
     idea: str,
@@ -193,10 +192,27 @@ def generate_production_script(
             ch_sys = (
                 f"Write Chapter {ch_idx + 1} of {chapters} for '{bible.get('title', 'Story')}' in {language}. "
                 f"Characters: {json.dumps(bible.get('characters', {}))}. "
-                f"Write {scenes_per_chapter} sequential scenes. Remember: characters appear as reactive portraits inside a dialogue box over rich changing scene backgrounds! "
-                "Make dialogue deeply emotional and human—use natural vocal cues like [laughs], [sobs], [sighs], [gasps] where fitting. "
+                f"Write {scenes_per_chapter} sequential scenes. Characters appear as reactive portraits inside a dialogue box over rich changing scene backgrounds. "
+                "Make dialogue deeply emotional and human—use natural vocal cues like (laughs), (sobs), (sighs), (gasps) where fitting. "
                 "Reuse the same 'location_id' (e.g. 'loc_01') when consecutive lines stay in the exact same room/setting, and change 'location_id' whenever the setting changes. "
                 'Return ONLY valid JSON with key "scenes" containing objects with keys: '
                 '"location_id" (string like "loc_01", "loc_02"), '
                 '"active_speaker" (exact character name from Characters dict, or "Narrator"), '
                 '"gender" ("male" or "female"), '
+                '"emotion" (MUST pick strongest match: "laughing", "giggling", "crying", "heartbroken", "excited", "angry", "dramatic", "urgent", "cheerful", "calm", "whisper"), '
+                '"portrait_expression" (one of: "neutral", "happy", "sad", "intense"), '
+                '"sfx_mood" (music mood: "emotional", "tense", "playful", "uplifting", "calm"), '
+                '"post_pause" (float 0.3 to 0.7), '
+                '"dialogue" (14-24 words of emotionally expressive spoken line in ' + language + '), '
+                '"background_prompt" (vivid English description of the scene environment/action happening in this moment, NO text).'
+            )
+
+        ch_data, _ = _call_free_llm(ch_sys, f"Section {ch_idx + 1}: {outlines[ch_idx]}", g_key, q_key, p_key)
+        for sc in list(ch_data.get("scenes") or ()):
+            sc["scene_number"] = scene_counter
+            sc["chapter"] = ch_idx + 1
+            all_scenes.append(sc)
+            scene_counter += 1
+
+    bible["scenes"] = all_scenes
+    return bible
