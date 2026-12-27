@@ -131,65 +131,7 @@ if generate_script_clicked or (full_render_clicked and "script_data" not in st.s
         st.error(f"Script generation failed: {e}")
         st.stop()
 
-if "script_data" in st.session_state:
-    sd = st.session_state["script_data"]
-    with st.expander(f"✏️ Storyboard & Script Editor ({len(sd.get('scenes', ()))} Scenes/Slides — Edit Before Rendering)", expanded=not full_render_clicked):
-        st.caption("Tip: Add [laughs], [sobs], [sighs], or [gasps] inside dialogue lines for natural emotional acting.")
-        emotions_list = ("default", "laughing", "giggling", "crying", "heartbroken", "excited", "angry", "dramatic", "urgent", "cheerful", "calm", "whisper")
-        moods_list = ("emotional", "tense", "playful", "uplifting", "corporate", "calm")
-
-        for idx, sc in enumerate(sd.get("scenes", ())):
-            col1, col2, col3 = st.columns((2, 1, 1))
-            with col1:
-                if sd.get("is_explainer") or sd.get("is_static"):
-                    sc["headline"] = st.text_input(f"Slide {sc['scene_number']} Headline", value=sc.get("headline", ""), key=f"hl_{idx}")
-                else:
-                    sc["active_speaker"] = st.text_input(f"Scene {sc['scene_number']} Speaker", value=sc.get("active_speaker", "Narrator"), key=f"sp_{idx}")
-            with col2:
-                cur_emo = sc.get("emotion", "default")
-                emo_idx = emotions_list.index(cur_emo) if cur_emo in emotions_list else 0
-                sc["emotion"] = st.selectbox("Voice Emotion", emotions_list, index=emo_idx, key=f"em_{idx}")
-            with col3:
-                cur_mood = sc.get("sfx_mood", "calm")
-                mood_idx = moods_list.index(cur_mood) if cur_mood in moods_list else 0
-                sc["sfx_mood"] = st.selectbox("Music Mood", moods_list, index=mood_idx, key=f"md_{idx}")
-
-            if not sd.get("is_static"):
-                sc["dialogue"] = st.text_area("Spoken Line / Narration", value=sc.get("dialogue", ""), height=65, key=f"dl_{idx}")
-            st.divider()
-
-if full_render_clicked and "script_data" in st.session_state:
-    sd = st.session_state["script_data"]
-    work_dir = st.session_state.get("work_dir") or _get_project_dir(sd.get("title", "production"))
-    st.session_state["work_dir"] = work_dir
-
-    prog = st.progress(0, text="Starting CPU-Optimized Render Pipeline...")
-    log_area = st.empty()
-
-    try:
-        if not sd.get("is_static"):
-            log_area.info("🎙️ Stage 1/3: Synthesizing emotionally expressive neural voices...")
-            sd = generate_scene_voices(sd, work_dir, voice_accent=voice_accent) or sd
-        prog.progress(30, text="Stage 1/3 Complete: Emotional voice tracks ready.")
-
-        log_area.info("🎭 Stage 2/3: Generating reactive character portraits & scene backgrounds...")
-        sd = generate_character_portraits(sd, work_dir, api_key=api_key, image_api_key=image_api_key)
-
-        def on_vis_prog(idx, tot, msg):
-            pct = 30 + int(((idx + 1) / max(1, tot)) * 50)
-            prog.progress(pct, text=f"Stage 2/3: {msg}")
-            log_area.info(f"🖼️ {msg}")
-
-        sd = generate_visual_assets_and_clips(
-            sd,
-            work_dir,
-            api_key=api_key,
-            image_api_key=image_api_key,
-            progress_callback=on_vis_prog,
-        )
-
-        prog.progress(84, text="✂️ Stage 3/3: Mastering sidechain audio & packaging final output...")
-# Check both session_state and disk for the rendered final output
+# 1. Show Final Video or LinkedIn Carousel right at the top when ready
 saved_work_dir = st.session_state.get("work_dir", "")
 disk_mp4 = os.path.join(saved_work_dir, "final_production.mp4") if saved_work_dir else ""
 disk_zip = os.path.join(saved_work_dir, "linkedin_visual_carousel.zip") if saved_work_dir else ""
@@ -204,7 +146,6 @@ if not active_output or not os.path.exists(active_output):
 if active_output and os.path.exists(active_output) and "script_data" in st.session_state:
     sd = st.session_state["script_data"]
     st.divider()
-
     if sd.get("is_static") or active_output.endswith(".zip"):
         st.success(f"💼 LinkedIn Visual Carousel Ready: **{sd.get('title', 'Visual Deck')}**")
         with open(active_output, "rb") as zf:
@@ -247,3 +188,84 @@ if active_output and os.path.exists(active_output) and "script_data" in st.sessi
                 mime="application/json",
                 use_container_width=True,
             )
+
+# 2. Storyboard & Script Editor (collapsed automatically once video is ready)
+if "script_data" in st.session_state:
+    sd = st.session_state["script_data"]
+    has_video = bool(active_output and os.path.exists(active_output))
+    with st.expander(f"✏️ Storyboard & Script Editor ({len(sd.get('scenes', ()))} Scenes/Slides)", expanded=(not full_render_clicked and not has_video)):
+        st.caption("Tip: Add (laughs), (sobs), (sighs), or (gasps) inside dialogue lines for natural emotional acting.")
+        emotions_list = ("default", "laughing", "giggling", "crying", "heartbroken", "excited", "angry", "dramatic", "urgent", "cheerful", "calm", "whisper")
+        moods_list = ("emotional", "tense", "playful", "uplifting", "corporate", "calm")
+
+        for idx, sc in enumerate(sd.get("scenes", ())):
+            col1, col2, col3 = st.columns((2, 1, 1))
+            with col1:
+                if sd.get("is_explainer") or sd.get("is_static"):
+                    sc["headline"] = st.text_input(f"Slide {sc['scene_number']} Headline", value=sc.get("headline", ""), key=f"hl_{idx}")
+                else:
+                    sc["active_speaker"] = st.text_input(f"Scene {sc['scene_number']} Speaker", value=sc.get("active_speaker", "Narrator"), key=f"sp_{idx}")
+            with col2:
+                cur_emo = sc.get("emotion", "default")
+                emo_idx = emotions_list.index(cur_emo) if cur_emo in emotions_list else 0
+                sc["emotion"] = st.selectbox("Voice Emotion", emotions_list, index=emo_idx, key=f"em_{idx}")
+            with col3:
+                cur_mood = sc.get("sfx_mood", "calm")
+                mood_idx = moods_list.index(cur_mood) if cur_mood in moods_list else 0
+                sc["sfx_mood"] = st.selectbox("Music Mood", moods_list, index=mood_idx, key=f"md_{idx}")
+
+            if not sd.get("is_static"):
+                sc["dialogue"] = st.text_area("Spoken Line / Narration", value=sc.get("dialogue", ""), height=65, key=f"dl_{idx}")
+            st.divider()
+
+# 3. Render Final Production Pipeline
+if full_render_clicked and "script_data" in st.session_state:
+    sd = st.session_state["script_data"]
+    work_dir = st.session_state.get("work_dir") or _get_project_dir(sd.get("title", "production"))
+    st.session_state["work_dir"] = work_dir
+
+    prog = st.progress(0, text="Starting CPU-Optimized Render Pipeline...")
+    log_area = st.empty()
+
+    try:
+        if not sd.get("is_static"):
+            log_area.info("🎙️ Stage 1/3: Synthesizing emotionally expressive neural voices...")
+            sd = generate_scene_voices(sd, work_dir, voice_accent=voice_accent) or sd
+        prog.progress(30, text="Stage 1/3 Complete: Emotional voice tracks ready.")
+
+        log_area.info("🎭 Stage 2/3: Generating reactive character portraits & scene backgrounds...")
+        sd = generate_character_portraits(sd, work_dir, api_key=api_key, image_api_key=image_api_key)
+
+        def on_vis_prog(idx, tot, msg):
+            pct = 30 + int(((idx + 1) / max(1, tot)) * 50)
+            prog.progress(pct, text=f"Stage 2/3: {msg}")
+            log_area.info(f"🖼️ {msg}")
+
+        sd = generate_visual_assets_and_clips(
+            sd,
+            work_dir,
+            api_key=api_key,
+            image_api_key=image_api_key,
+            progress_callback=on_vis_prog,
+        )
+
+        prog.progress(84, text="✂️ Stage 3/3: Mastering sidechain audio & packaging final output...")
+        final_out = assemble_final_movie(
+            sd,
+            work_dir,
+            add_music=add_music,
+            progress_callback=lambda i, t, m: log_area.info(f"🎵 {m}"),
+        )
+
+        with open(os.path.join(work_dir, "script_checkpoint.json"), "w", encoding="utf-8") as jf:
+            json.dump(sd, jf, indent=2)
+
+        prog.progress(100, text="🎉 Production Ready!")
+        st.session_state["script_data"] = sd
+        st.session_state["final_output"] = final_out
+        st.rerun()
+
+    except Exception as e:
+        import traceback
+        st.error(f"Render paused/stopped: {e}")
+        st.code(traceback.format_exc())
