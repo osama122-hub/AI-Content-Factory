@@ -372,3 +372,100 @@ def generate_visual_assets_and_clips(
     slide_paths = list()
 
     for idx, scene in enumerate(scenes):
+        scene_num = scene["scene_number"]
+        clip_path = os.path.join(output_dir, f"scene_{scene_num:03d}_clip.mp4")
+        frame_path = os.path.join(output_dir, f"frame_{scene_num:03d}.png")
+
+        if is_static and os.path.exists(frame_path):
+            slide_paths.append(frame_path)
+            continue
+        if not is_static and os.path.exists(clip_path) and os.path.getsize(clip_path) > 15000:
+            scene["video_clip_path"] = clip_path
+            slide_paths.append(frame_path)
+            continue
+
+        if progress_callback:
+            label = "Designing LinkedIn Slide" if is_static else "Rendering Scene"
+            progress_callback(idx, len(scenes), f"{label} {scene_num}/{len(scenes)}...")
+
+        loc_id = (scene.get("location_id") or f"scene_{scene_num}").strip()
+        if loc_id in location_cache:
+            bg_img = location_cache[loc_id].copy()
+            if scene_num % 2 == 0:
+                margin_x, margin_y = int(width * 0.04), int(height * 0.04)
+                bg_img = bg_img.crop((margin_x, margin_y, width - margin_x, height - margin_y)).resize((width, height), Image.Resampling.LANCZOS)
+        else:
+            raw_prompt = scene.get("background_prompt") or scene.get("dialogue") or "cinematic scenery"
+            full_prompt = f"{style_prefix}, {raw_prompt}, {lighting_lock}, high detail, zero text, no words, no watermark"
+            bg_img = _fetch_clean_image(full_prompt, width, height, seed=base_seed + (scene_num * 53), api_key=api_key, image_api_key=image_api_key)
+            location_cache[loc_id] = bg_img.copy()
+
+        if is_explainer or is_static:
+            final_frame = _render_table_presentation_card(bg_img, script_data, scene, scene_num, len(scenes))
+            final_frame.save(frame_path, format="PNG")
+            scene["frame_path"] = frame_path
+            slide_paths.append(frame_path)
+
+            if not is_static:
+                duration = float(scene.get("duration", 3.2))
+                total_frames = max(int(duration * 24), 24)
+                zoom_expr = "min(zoom+0.0006,1.04)" if scene_num % 2 == 1 else "if(lte(zoom,1.0),1.04,max(1.001,zoom-0.0006))"
+                vf = f"scale={int(width*1.08)}:{int(height*1.08)},zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={width}x{height}:fps=24,format=yuv420p"
+                subprocess.run(
+                    ("ffmpeg", "-y", "-threads", "2", "-loop", "1", "-i", frame_path, "-i", scene["audio_path"], "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-c:a", "aac", "-b:a", "192k", "-t", str(duration), clip_path),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                )
+                scene["video_clip_path"] = clip_path
+        else:
+            full_dialogue = str(scene.get("dialogue", "")).strip()
+            words = full_dialogue.split()
+            duration = float(scene.get("duration", 3.2))
+
+            if len(words) >= 6:
+                cuts = (max(2, len(words) // 3), max(4, (2 * len(words)) // 3), len(words))
+                stage_texts = tuple(" ".join(words[:c]) for c in cuts)
+                stage_weights = (0.32, 0.33, 0.35)
+            else:
+                stage_texts = (full_dialogue,)
+                stage_weights = (1.0,)
+
+            stage_files = list()
+            for st_idx, (st_text, st_w) in enumerate(zip(stage_texts, stage_weights)):
+                st_img = _render_story_dialogue_hud(bg_img, script_data, scene, st_text)
+                st_png = os.path.join(output_dir, f"frame_{scene_num:03d}_st{st_idx}.png")
+                st_img.save(st_png, format="PNG")
+                stage_files.append((st_png, max(0.3, duration * st_w)))
+                if st_idx == len(stage_texts) - 1:
+                    st_img.save(frame_path, format="PNG")
+
+            scene["frame_path"] = frame_path
+            slide_paths.append(frame_path)
+
+            concat_img_txt = os.path.join(output_dir, f"img_seq_{scene_num:03d}.txt")
+            with open(concat_img_txt, "w", encoding="utf-8") as f:
+                for p_png, p_dur in stage_files:
+                    f.write(f"file '{os.path.abspath(p_png).replace(chr(92), '/')}'\n")
+                    f.write(f"duration {p_dur:.3f}\n")
+                f.write(f"file '{os.path.abspath(stage_files[-1][0]).replace(chr(92), '/')}'\n")
+
+            subprocess.run(
+                (
+                    "ffmpeg", "-y", "-threads", "2",
+                    "-f", "concat", "-safe", "0", "-i", concat_img_txt,
+                    "-i", scene["audio_path"],
+                    "-vf", "fps=24,format=yuv420p",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+                    "-c:a", "aac", "-b:a", "192k",
+                    "-t", str(duration),
+                    clip_path,
+                ),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
+            scene["video_clip_path"] = clip_path
+
+    script_data["slide_paths"] = slide_paths
+    return script_data
