@@ -235,6 +235,168 @@ def _query_llm_resilient(
 
     raise RuntimeError("Script generation failed across all providers: " + " | ".join(attempt_errors))
 
+def audit_and_repair_script(plan: dict) -> dict:
+    raw_scenes = list(plan.get("scenes") or ())
+    clean_scenes = list()
+    repairs = 0
+
+    for idx, sc in enumerate(raw_scenes):
+        if not isinstance(sc, dict):
+            continue
+        sc["scene_number"] = idx + 1
+        if not str(sc.get("narration") or "").strip():
+            sc["narration"] = str(sc.get("headline") or "Every quiet moment carries a hidden turning point.")
+            repairs += 1
+        if not str(sc.get("scene_visual") or "").strip():
+            sc["scene_visual"] = "atmospheric cinematic landscape at twilight with soft golden light"
+            repairs += 1
+        if not str(sc.get("search_keywords") or "").strip():
+            sc["search_keywords"] = "cinematic landscape sunset"
+        if not str(sc.get("emotion") or "").strip():
+            sc["emotion"] = "warm"
+        if not str(sc.get("music_mood") or "").strip():
+            sc["music_mood"] = "emotional"
+        if not sc.get("table_headers"):
+            sc["table_headers"] = ("Key Dimension", "Strategic Impact")
+        if not sc.get("table_rows"):
+            sc["table_rows"] = (("Primary Driver", str(sc.get("headline") or "Core Insight")[:32]),)
+        clean_scenes.append(sc)
+
+    plan["scenes"] = clean_scenes
+    plan["script_qa"] = {
+        "passed": len(clean_scenes) > 0,
+        "total_scenes": len(clean_scenes),
+        "auto_repairs": repairs,
+    }
+    return plan
+
+def build_connected_production_script(
+    idea: str,
+    mode_name: str,
+    art_style_name: str,
+    language: str,
+    target_minutes: float,
+    slide_count: int,
+    gemini_key: str = "",
+    groq_key: str = "",
+    hf_token: str = "",
+    progress_cb=None,
+) -> dict:
+    cfg = STUDIO_MODES[mode_name]
+    is_static = cfg["is_static"]
+    is_table = cfg["is_table"]
+    style_desc = VISUAL_ART_STYLES.get(art_style_name, art_style_name)
+
+    if is_static:
+        total_items = max(3, min(10, int(slide_count)))
+        batch_size = total_items
+    else:
+        total_items = max(4, min(120, int(round(target_minutes * 7))))
+        batch_size = 8
+
+    if progress_cb:
+        progress_cb(f"Architecting unified blueprint ({total_items} {'slides' if is_static else 'connected scenes'})...")
+
+    num_batches = max(1, math.ceil(total_items / batch_size))
+    blueprint_sys = (
+        f"You are an acclaimed Documentary & Story Director. Design a cohesive {mode_name} in {language}. "
+        'Return ONLY valid JSON with keys: '
+        '"title" (compelling title), '
+        '"hook_line" (a 6-10 word emotional hook in ' + language + '), '
+        '"world_setting" (consistent environment, era, and mood in English so every scene feels part of one single world), '
+        '"color_atmosphere" (lighting and color mood in English, e.g. "warm amber sunset and misty rain"), '
+        '"beat_outlines" (list of ' + str(num_batches) + ' sequential act/chapter summaries).'
+    )
+    blueprint, engine_used = _query_llm_resilient(
+        blueprint_sys,
+        f"Create unified narrative blueprint for: {idea}",
+        gemini_key=gemini_key,
+        groq_key=groq_key,
+        hf_token=hf_token,
+    )
+
+    outlines = list(blueprint.get("beat_outlines") or ())
+    while len(outlines) < num_batches:
+        outlines.append(f"Act {len(outlines) + 1}: Continuation of {idea}")
+
+    all_scenes = list()
+    previous_sentence = ""
+    scene_counter = 1
+
+    for b_idx in range(num_batches):
+        items_in_batch = min(batch_size, total_items - len(all_scenes))
+        if items_in_batch <= 0:
+            break
+
+        if progress_cb:
+            progress_cb(f"Writing {'Editorial Slides' if is_static else f'Act {b_idx + 1}/{num_batches}'} ({len(all_scenes) + 1}-{len(all_scenes) + items_in_batch})...")
+
+        continuity_hint = (
+            f'The previous scene ended with: "{previous_sentence}". Your very first scene MUST flow naturally from that exact thought.'
+            if previous_sentence
+            else "Open with an unforgettable, sensory-rich hook that immediately pulls the viewer into the world."
+        )
+
+        if is_table:
+            batch_sys = (
+                f"Write {items_in_batch} structured executive presentation {'slides' if is_static else 'video segments'} in {language} for '{blueprint.get('title', 'Brief')}'. "
+                f"World/Theme: {blueprint.get('world_setting', idea)}. {continuity_hint} "
+                "Every item must visually explain a concrete idea, provide an exact visual scene description in English, and include a crisp comparison/insight table. "
+                'Return ONLY valid JSON with key "scenes" containing objects with keys: '
+                '"headline" (bold title, max 6 words in ' + language + '), '
+                '"narration" (natural, conversational 22-30 word spoken explanation in ' + language + '), '
+                '"emotion" (one of: "warm", "inspiring", "joyful", "dramatic", "calm"), '
+                '"music_mood" (one of: "corporate", "uplifting", "emotional", "calm"), '
+                '"scene_visual" (detailed English description of the visual scene/object reflecting this point, NO text inside image), '
+                '"search_keywords" (3 simple English nouns for photo backup, e.g. "server room technology"), '
+                '"table_headers" (list of 2 or 3 short column headers in ' + language + '), '
+                '"table_rows" (list of 3 rows, each a list of 2-3 concise cells in ' + language + '), '
+                '"key_takeaway" (1 short bottom takeaway badge in ' + language + ').'
+            )
+        else:
+            batch_sys = (
+                f"Write {items_in_batch} deeply connected story scenes in {language} for '{blueprint.get('title', 'Story')}'. "
+                f"Consistent World Setting: {blueprint.get('world_setting', idea)}. Color/Lighting: {blueprint.get('color_atmosphere', 'cinematic lighting')}. "
+                f"{continuity_hint} "
+                "CRITICAL RULES FOR NATURAL HUMAN STORYTELLING: "
+                "1) Write as one continuous, emotionally gripping narrated story—every scene MUST directly continue the action, emotion, and sentence flow of the previous scene. "
+                "2) NEVER use speaker labels like [NARRATOR], character prefixes, or stage brackets like [PAUSE]. Write pure, living spoken prose with natural punctuation (commas, ellipses '...', em-dashes '—', exclamation marks) so the voice breathes naturally. "
+                "3) Describe ONLY scenic environments, weather, lighting, and symbolic objects in 'scene_visual'—do NOT ask for close-up talking characters. "
+                'Return ONLY valid JSON with key "scenes" containing objects with keys: '
+                '"narration" (22-32 words of emotionally resonant, human spoken storytelling in ' + language + '), '
+                '"emotion" (one of: "warm", "heartbroken", "laughing", "inspiring", "tense", "dramatic", "whisper", "calm"), '
+                '"music_mood" (one of: "emotional", "tense", "playful", "uplifting", "calm"), '
+                '"camera_motion" (one of: "push_in", "pull_back", "pan_right", "pan_left"), '
+                '"scene_visual" (vivid English description of the environment, objects, and atmosphere reflecting this moment, NO text, NO talking heads), '
+                '"search_keywords" (3 simple English nouns describing the scenery, e.g. "lighthouse storm ocean").'
+            )
+
+        batch_data, _ = _query_llm_resilient(
+            batch_sys,
+            f"Act {b_idx + 1} Focus: {outlines[b_idx]}",
+            gemini_key=gemini_key,
+            groq_key=groq_key,
+            hf_token=hf_token,
+        )
+
+        for raw_sc in list(batch_data.get("scenes") or ()):
+            if not isinstance(raw_sc, dict):
+                continue
+            raw_sc["scene_number"] = scene_counter
+            raw_sc["style_prompt"] = style_desc
+            raw_sc["world_setting"] = blueprint.get("world_setting", "")
+            raw_sc["color_atmosphere"] = blueprint.get("color_atmosphere", "")
+            all_scenes.append(raw_sc)
+            previous_sentence = str(raw_sc.get("narration") or "").strip()
+            scene_counter += 1
+
+    blueprint["scenes"] = all_scenes
+    blueprint["mode_name"] = mode_name
+    blueprint["language"] = language
+    blueprint["engine_used"] = engine_used
+    return audit_and_repair_script(blueprint)
+
+
 # ==============================================================================
 # PART 2: EMOTIONAL INTELLIGENCE, HUMAN BREATH PACING & PROSODY ENGINE
 # ==============================================================================
