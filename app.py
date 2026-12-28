@@ -970,9 +970,6 @@ def build_continuous_emotional_score(scenes: list, total_duration: float, out_wa
                 stderr=subprocess.DEVNULL,
             )
             if os.path.exists(out_wav) and os.path.getsize(out_wav) > 1000:
-      if chosen_mood in ("playful", "uplifting"):
-        bounce = 0.82 + 0.18 * np.sin(2 * np.pi * 2.2 * t)
-        score *= bounce
                 return
 
     sr = 22050
