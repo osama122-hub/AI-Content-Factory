@@ -1380,10 +1380,7 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
                 raw_img, vis_src = acquire_scenic_visual_guaranteed(
                     sc, w, h, seed=base_seed + s_num * 41, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
                 )
-                location_visual_cache[loc_id] = raw_img.copy()
-            visual_sources.add(vis_src)
-
-
+        location_visual_cache = {}
         for idx, sc in enumerate(scenes):
             s_num = idx + 1
             pct = 15 + int((s_num / len(scenes)) * 72)
@@ -1397,9 +1394,18 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
                 total_runtime += float(sc.get("duration", 3.5))
 
             status_log.info(f"🖼️ Rendering scenic visual for Scene {s_num}/{len(scenes)}...")
-            raw_img, vis_src = acquire_scenic_visual_guaranteed(
-                sc, w, h, seed=base_seed + s_num * 41, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
-            )
+            loc_id = str(sc.get("location_id") or f"sc_{s_num}").strip()
+            if loc_id in location_visual_cache and not mode_cfg["is_table"]:
+                raw_img = location_visual_cache[loc_id].copy()
+                if s_num % 2 == 0:
+                    mx, my = int(w * 0.04), int(h * 0.04)
+                    raw_img = raw_img.crop((mx, my, w - mx, h - my)).resize((w, h), Image.Resampling.LANCZOS)
+                vis_src = "Location-Locked Continuity"
+            else:
+                raw_img, vis_src = acquire_scenic_visual_guaranteed(
+                    sc, w, h, seed=base_seed + s_num * 41, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
+                )
+                location_visual_cache[loc_id] = raw_img.copy()
             visual_sources.add(vis_src)
 
             if mode_cfg["is_table"]:
