@@ -565,24 +565,20 @@ def shape_display_typography(raw_text: str, language: str = "English") -> str:
     return clean
 
 def analyze_clause_emotion(clause_text: str, base_emotion: str) -> str:
-    # Detects micro-emotional shifts mid-sentence so narration sounds like a living human storyteller.
     txt = clause_text.strip()
     low = txt.lower()
     emo = base_emotion if base_emotion in HUMAN_EMOTION_CURVES else "warm"
 
     if any(laugh_tok in low for laugh_tok in ("ha-ha", "haha", "hehe", "ہاہا", "हाहा")):
         return "laughing"
+    if emo in ("funny", "laughing") and txt.endswith(("!", "?")):
+        return "funny"
     if txt.endswith("!") and emo not in ("heartbroken", "whisper", "calm"):
         return "joyful" if emo in ("warm", "inspiring") else ("tense" if emo == "dramatic" else emo)
-    if txt.endswith("...") and emo not in ("laughing", "tense"):
+    if txt.endswith("...") and emo not in ("laughing", "tense", "funny"):
         return "heartbroken" if emo == "dramatic" else ("whisper" if emo == "warm" else emo)
     if txt.endswith("?") and emo == "warm":
         return "inspiring"
-        if any(laugh_tok in low for laugh_tok in ("ha-ha", "haha", "hehe", "ہاہا", "हाहा")):
-        return "laughing"
-    if emo in ("funny", "laughing") and txt.endswith(("!", "?")):
-        return "funny"
-
     return emo
 
 def decompose_into_human_breath_phrases(raw_text: str, base_emotion: str, language: str) -> list:
