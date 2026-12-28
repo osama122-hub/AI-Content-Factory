@@ -31,51 +31,59 @@ import streamlit as st
 # ==============================================================================
 
 STUDIO_MODES = {
-    "🎬 YouTube Long-Form Story (16:9 Scenic + Emotional Voiceover)": {
+    "🎬 YouTube Long-Form Story (16:9 Cinema + Re-Hooks)": {
         "aspect_ratio": "16:9",
         "width": 1280,
         "height": 720,
         "is_static": False,
         "is_table": False,
         "default_minutes": 2.0,
-        "description": "Widescreen 16:9 connected storytelling with rich changing scenery, subtle camera motion, bottom cinema captions, and continuous emotional score.",
+        "description": "YouTube 16:9 algorithm-tuned storytelling: 0-15s hook, pattern-interrupt re-hooks every 30s, location-locked scenery, and warm documentary voiceover.",
     },
-    "📱 Instagram Reel / Short (9:16 Vertical Hook + Voiceover)": {
+    "📱 Instagram Reel / Short (9:16 Safe-Zone + Fast Hook)": {
         "aspect_ratio": "9:16",
         "width": 720,
         "height": 1280,
         "is_static": False,
         "is_table": False,
-        "default_minutes": 0.75,
-        "description": "Vertical 9:16 high-retention storytelling with curiosity-gap opening hook, atmospheric scenery, and expressive human voice acting.",
+        "default_minutes": 0.5,
+        "description": "Instagram 9:16 mobile-first layout: top curiosity hook, UI safe-zone captions (clear of right/bottom buttons), and high-energy emotional or comedic pacing.",
     },
-    "📊 Explainer Video (16:9 Concept Visuals + Data Tables)": {
+    "📊 Explainer Video (16:9 Visuals + Data Tables)": {
         "aspect_ratio": "16:9",
         "width": 1280,
         "height": 720,
         "is_static": False,
         "is_table": True,
         "default_minutes": 1.5,
-        "description": "Structured visual presentation pairing exact concept imagery with clean comparison tables and authoritative voice narration.",
+        "description": "High-retention 16:9 explainer combining concept diagrams with clean executive comparison tables and authoritative narration.",
     },
-    "💼 LinkedIn Animated Motion Post (1:1 Video + Data Tables)": {
-        "aspect_ratio": "1:1",
+    "💼 LinkedIn 4:5 Video Post (1080x1350 Feed-Dominant)": {
+        "aspect_ratio": "4:5",
         "width": 1080,
-        "height": 1080,
+        "height": 1350,
         "is_static": False,
         "is_table": True,
         "default_minutes": 0.75,
-        "description": "Square 1:1 executive animated video post with editorial typography, progressive visual diagrams, data tables, and narrated insights.",
+        "description": "LinkedIn 4:5 vertical video takes 25% more mobile screen real estate than square—paired with executive data tables and crisp voiceover.",
     },
-    "🖼️ LinkedIn Editorial Carousel (1:1 Static Infographic Deck)": {
-        "aspect_ratio": "1:1",
+    "🖼️ LinkedIn 4:5 Carousel Deck (1080x1350 PDF + PNGs)": {
+        "aspect_ratio": "4:5",
         "width": 1080,
-        "height": 1080,
+        "height": 1350,
         "is_static": True,
         "is_table": True,
         "default_minutes": 1.0,
-        "description": "Executive 1:1 LinkedIn visual post generator: creates clean editorial infographic cards with hero visuals, structured grids, and takeaways.",
+        "description": "LinkedIn's highest-reach 4:5 document carousel format: exports swipeable 1080x1350 infographic slides as both PDF and PNG ZIP.",
     },
+}
+
+TONE_DIRECTIONS = {
+    "Auto-Detect from Story (Recommended)": "Match the natural emotional arc of the topic automatically.",
+    "Deeply Emotional & Heartfelt": "Write with raw human vulnerability, sensory warmth, poignant pauses, and tearful emotional payoff.",
+    "Funny, Witty & Entertaining": "Write with sharp comedic timing, playful irony, relatable humor, lively banter, and entertaining punchlines.",
+    "High-Tension Mystery & Suspense": "Write with gripping curiosity gaps, whispered tension, dramatic reveals, and cliffhanger transitions.",
+    "Inspiring & Motivational": "Write with uplifting energy, vivid metaphors, triumphant momentum, and empowering takeaways.",
 }
 
 VISUAL_ART_STYLES = {
@@ -358,17 +366,19 @@ def build_connected_production_script(
                 f"Write {items_in_batch} deeply connected story scenes in {language} for '{blueprint.get('title', 'Story')}'. "
                 f"Consistent World Setting: {blueprint.get('world_setting', idea)}. Color/Lighting: {blueprint.get('color_atmosphere', 'cinematic lighting')}. "
                 f"{continuity_hint} "
-                "CRITICAL RULES FOR NATURAL HUMAN STORYTELLING: "
-                "1) Write as one continuous, emotionally gripping narrated story—every scene MUST directly continue the action, emotion, and sentence flow of the previous scene. "
-                "2) NEVER use speaker labels like [NARRATOR], character prefixes, or stage brackets like [PAUSE]. Write pure, living spoken prose with natural punctuation (commas, ellipses '...', em-dashes '—', exclamation marks) so the voice breathes naturally. "
-                "3) Describe ONLY scenic environments, weather, lighting, and symbolic objects in 'scene_visual'—do NOT ask for close-up talking characters. "
+                "ALGORITHM & HUMAN ACTING RULES: "
+                "1) Every scene MUST directly continue the previous sentence's action and emotion like one seamless movie. "
+                "2) If the scene is emotional, use vulnerable human phrasing, commas, and '...' pauses. If funny/entertaining, use sharp comedic timing, playful wit, and '(laughs)' or '(chuckles)' cues! "
+                "3) Keep the EXACT same 'location_id' (e.g. 'loc_01') across 3-4 consecutive scenes in the same setting so the background environment stays consistent while the story unfolds. "
+                "4) NEVER use bracketed tags like [NARRATOR] or [PAUSE]. "
                 'Return ONLY valid JSON with key "scenes" containing objects with keys: '
-                '"narration" (22-32 words of emotionally resonant, human spoken storytelling in ' + language + '), '
-                '"emotion" (one of: "warm", "heartbroken", "laughing", "inspiring", "tense", "dramatic", "whisper", "calm"), '
-                '"music_mood" (one of: "emotional", "tense", "playful", "uplifting", "calm"), '
+                '"location_id" (string like "loc_01", "loc_02"), '
+                '"narration" (20-30 words of expressive, human spoken storytelling in ' + language + '), '
+                '"emotion" (MUST pick strongest match: "warm", "heartbroken", "laughing", "funny", "inspiring", "tense", "dramatic", "whisper", "calm"), '
+                '"music_mood" (one of: "emotional", "playful", "tense", "uplifting", "calm"), '
                 '"camera_motion" (one of: "push_in", "pull_back", "pan_right", "pan_left"), '
-                '"scene_visual" (vivid English description of the environment, objects, and atmosphere reflecting this moment, NO text, NO talking heads), '
-                '"search_keywords" (3 simple English nouns describing the scenery, e.g. "lighthouse storm ocean").'
+                '"scene_visual" (vivid English description of the environment, lighting, and symbolic objects reflecting this moment, NO text, NO talking heads), '
+                '"search_keywords" (3 simple English nouns describing the scenery, e.g. "rainy street lantern night").'
             )
 
         batch_data, _ = _query_llm_resilient(
@@ -482,7 +492,17 @@ HUMAN_EMOTION_CURVES = {
         "sentence_pause_ms": 260,
         "breath_style": "bright",
     },
-    "calm": {
+    "funny": {
+        "edge_rate": "+14%",
+        "edge_pitch": "+6Hz",
+        "edge_volume": "+9%",
+        "ffmpeg_pitch": 1.07,
+        "ffmpeg_tempo": 1.12,
+        "clause_pause_ms": 135,
+        "sentence_pause_ms": 220,
+        "breath_style": "comedic",
+ },
+ "calm": {
         "edge_rate": "-6%",
         "edge_pitch": "-2Hz",
         "edge_volume": "+0%",
@@ -558,6 +578,11 @@ def analyze_clause_emotion(clause_text: str, base_emotion: str) -> str:
         return "heartbroken" if emo == "dramatic" else ("whisper" if emo == "warm" else emo)
     if txt.endswith("?") and emo == "warm":
         return "inspiring"
+        if any(laugh_tok in low for laugh_tok in ("ha-ha", "haha", "hehe", "ہاہا", "हाहा")):
+        return "laughing"
+    if emo in ("funny", "laughing") and txt.endswith(("!", "?")):
+        return "funny"
+
     return emo
 
 def decompose_into_human_breath_phrases(raw_text: str, base_emotion: str, language: str) -> list:
@@ -949,6 +974,9 @@ def build_continuous_emotional_score(scenes: list, total_duration: float, out_wa
                 stderr=subprocess.DEVNULL,
             )
             if os.path.exists(out_wav) and os.path.getsize(out_wav) > 1000:
+      if chosen_mood in ("playful", "uplifting"):
+        bounce = 0.82 + 0.18 * np.sin(2 * np.pi * 2.2 * t)
+        score *= bounce
                 return
 
     sr = 22050
@@ -1181,7 +1209,7 @@ def compose_scenic_story_frame(bg_img: Image.Image, narration: str, hook_text: s
     raw_clean = sanitize_spoken_prose(narration, language=language)
     lines = textwrap.wrap(raw_clean, width=28 if is_vertical else 54)[:4]
 
-    cur_y = h - int(h * (0.23 if is_vertical else 0.19))
+    cur_y = h - int(h * (0.27 if is_vertical else 0.19))
     step_y = 38 if is_vertical else 36
     for ln in lines:
         shaped_ln = shape_display_typography(ln, language=language)
@@ -1343,6 +1371,20 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
         total_runtime = 0.0
         audible_clips = 0
         visual_sources = set()
+            loc_id = str(sc.get("location_id") or f"sc_{s_num}").strip()
+            if loc_id in location_visual_cache and not mode_cfg["is_table"]:
+                raw_img = location_visual_cache[loc_id].copy()
+                if s_num % 2 == 0:
+                    mx, my = int(w * 0.04), int(h * 0.04)
+                    raw_img = raw_img.crop((mx, my, w - mx, h - my)).resize((w, h), Image.Resampling.LANCZOS)
+                vis_src = "Location-Locked Continuity"
+            else:
+                raw_img, vis_src = acquire_scenic_visual_guaranteed(
+                    sc, w, h, seed=base_seed + s_num * 41, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
+                )
+                location_visual_cache[loc_id] = raw_img.copy()
+            visual_sources.add(vis_src)
+
 
         for idx, sc in enumerate(scenes):
             s_num = idx + 1
@@ -1396,9 +1438,15 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
 
         if mode_cfg["is_static"]:
             zip_path = os.path.join(work_dir, "linkedin_editorial_deck.zip")
+            pdf_path = os.path.join(work_dir, "linkedin_carousel.pdf")
+            pil_slides = [Image.open(sp).convert("RGB") for sp in slide_pngs if os.path.exists(sp)]
+            if pil_slides:
+                pil_slides[0].save(pdf_path, "PDF", resolution=150.0, save_all=True, append_images=pil_slides[1:])
             with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
                 for sp in slide_pngs:
                     zf.write(sp, os.path.basename(sp))
+                if os.path.exists(pdf_path):
+                    zf.write(pdf_path, "linkedin_carousel.pdf")
             progress_bar.progress(100, text="🎉 LinkedIn Editorial Carousel Ready!")
             status_log.empty()
             st.success(f"💼 **{plan.get('title', 'Visual Presentation')}** ({len(slide_pngs)} Slides • Visuals: {', '.join(visual_sources)})")
