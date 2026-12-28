@@ -1369,54 +1369,44 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
         total_runtime = 0.0
         audible_clips = 0
         visual_sources = set()
-            loc_id = str(sc.get("location_id") or f"sc_{s_num}").strip()
-            if loc_id in location_visual_cache and not mode_cfg["is_table"]:
-                raw_img = location_visual_cache[loc_id].copy()
-                if s_num % 2 == 0:
-                    mx, my = int(w * 0.04), int(h * 0.04)
-                    raw_img = raw_img.crop((mx, my, w - mx, h - my)).resize((w, h), Image.Resampling.LANCZOS)
-                vis_src = "Location-Locked Continuity"
-            else:
-                raw_img, vis_src = acquire_scenic_visual_guaranteed(
-                    sc, w, h, seed=base_seed + s_num * 41, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
-                )
-        location_visual_cache = {}
-        for idx, sc in enumerate(scenes):
-            s_num = idx + 1
-            pct = 15 + int((s_num / len(scenes)) * 72)
-            progress_bar.progress(pct, text=f"Producing Scene {s_num}/{len(scenes)} (Voice + Scenic Visual)...")
+    location_visual_cache = {}
+    for idx, sc in enumerate(scenes):
+        s_num = idx + 1
+        pct = 15 + int((s_num / len(scenes)) * 72)
+        progress_bar.progress(pct, text=f"Producing Scene {s_num}/{len(scenes)} (Voice + Scenic Visual)...")
 
-            if not mode_cfg["is_static"]:
-                status_log.info(f"🎙️ Synthesizing emotional voiceover for Scene {s_num}/{len(scenes)}...")
-                sc = synthesize_scene_narration_verified(sc, s_num, voice_profile, lang_selected, work_dir)
-                if sc.get("is_audible"):
-                    audible_clips += 1
-                total_runtime += float(sc.get("duration", 3.5))
+        if not mode_cfg["is_static"]:
+            status_log.info(f"🎙️ Synthesizing emotional voiceover for Scene {s_num}/{len(scenes)}...")
+            sc = synthesize_scene_narration_verified(sc, s_num, voice_profile, lang_selected, work_dir)
+            if sc.get("is_audible"):
+                audible_clips += 1
+            total_runtime += float(sc.get("duration", 3.5))
 
-            status_log.info(f"🖼️ Rendering scenic visual for Scene {s_num}/{len(scenes)}...")
-            loc_id = str(sc.get("location_id") or f"sc_{s_num}").strip()
-            if loc_id in location_visual_cache and not mode_cfg["is_table"]:
-                raw_img = location_visual_cache[loc_id].copy()
-                if s_num % 2 == 0:
-                    mx, my = int(w * 0.04), int(h * 0.04)
-                    raw_img = raw_img.crop((mx, my, w - mx, h - my)).resize((w, h), Image.Resampling.LANCZOS)
-                vis_src = "Location-Locked Continuity"
-            else:
-                raw_img, vis_src = acquire_scenic_visual_guaranteed(
-                    sc, w, h, seed=base_seed + s_num * 41, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
-                )
-                location_visual_cache[loc_id] = raw_img.copy()
-            visual_sources.add(vis_src)
+        status_log.info(f"🖼️ Rendering scenic visual for Scene {s_num}/{len(scenes)}...")
+        loc_id = str(sc.get("location_id") or f"sc_{s_num}").strip()
+        if loc_id in location_visual_cache and not mode_cfg["is_table"]:
+            raw_img = location_visual_cache[loc_id].copy()
+            if s_num % 2 == 0:
+                mx, my = int(w * 0.04), int(h * 0.04)
+                raw_img = raw_img.crop((mx, my, w - mx, h - my)).resize((w, h), Image.Resampling.LANCZOS)
+            vis_src = "Location-Locked Continuity"
+        else:
+            raw_img, vis_src = acquire_scenic_visual_guaranteed(
+                sc, w, h, seed=base_seed + s_num * 41, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
+            )
+            location_visual_cache[loc_id] = raw_img.copy()
+        visual_sources.add(vis_src)
 
-            if mode_cfg["is_table"]:
-                final_card = compose_editorial_table_frame(raw_img, sc, s_num, len(scenes), is_square=is_sq, language=lang_selected)
-            else:
-                hook = plan.get("hook_line", "") if s_num <= 2 else ""
-                final_card = compose_scenic_story_frame(raw_img, sc.get("narration", ""), hook_text=hook, is_vertical=is_vert, language=lang_selected)
+        if mode_cfg["is_table"]:
+            final_card = compose_editorial_table_frame(raw_img, sc, s_num, len(scenes), is_square=is_sq, language=lang_selected)
+        else:
+            hook = plan.get("hook_line", "") if s_num <= 2 else ""
+            final_card = compose_scenic_story_frame(raw_img, sc.get("narration", ""), hook_text=hook, is_vertical=is_vert, language=lang_selected)
 
-            png_file = os.path.join(work_dir, f"frame_{s_num:03d}.png")
-            final_card.save(png_file, "PNG")
-            slide_pngs.append(png_file)
+        png_file = os.path.join(work_dir, f"frame_{s_num:03d}.png")
+        final_card.save(png_file, "PNG")
+        slide_pngs.append(png_file)
+
 
             if not mode_cfg["is_static"]:
                 dur = float(sc.get("duration", 3.5))
