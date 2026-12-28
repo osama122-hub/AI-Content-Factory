@@ -303,6 +303,38 @@ def audit_and_repair_script(plan: dict) -> dict:
     }
     return plan
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+def auto_detect_production_intent(idea: str, gemini_key: str = "", groq_key: str = "", hf_token: str = "") -> dict:
+    # Intelligently analyzes the user's raw prompt to auto-select Genre, Vocal Archetype, Art Style, and Music Mood.
+    sys_prompt = (
+        "Analyze the user's video/post prompt and return ONLY valid JSON with exact keys: "
+        '"detected_genre" (MUST be one of: "1. Explainer & Teaching", "2. Narrative Storytelling (Fiction & Bedtime)", "3. Informative & Documentary", "4. Entertainment & Comedy", "5. Motivational & Philosophical", "6. Listicle & Comparison (\'Top X\' / \'Vs.\')"), '
+        '"detected_archetype" (MUST be one of: "The Articulate Mentor (Explainer • 145 WPM)", "The Velvet Narrator (Story & Bedtime • 115 WPM)", "The Dynamic Entertainer (Comedy • 170 WPM)", "The Crisp Analyst (Documentary & Listicle • 155 WPM)", "The Resonant Orator (Motivational • 130 WPM)"), '
+        '"detected_style" (MUST be one of: "Cinematic Photorealistic Film", "Studio Ghibli / Painterly Anime", "Pixar / Stylized 3D World", "Whiteboard & 2D Motion Canvas", "Moody Chiaroscuro & Oil Art"), '
+        '"intent_summary" (1 short sentence explaining the emotional and visual intent detected).'
+    )
+    try:
+        res, _ = _query_llm_resilient(sys_prompt, f"Analyze prompt intent: {idea}", gemini_key, groq_key, hf_token)
+        if res.get("detected_genre") in VIDEO_GENRES and res.get("detected_archetype") in VOICE_ARCHETYPES:
+            return res
+    except Exception:
+        pass
+
+    low = idea.lower()
+    if any(w in low for w in ("funny", "comedy", "laugh", "joke", "prank", "hilarious", "sarcastic")):
+        return {"detected_genre": "4. Entertainment & Comedy", "detected_archetype": "The Dynamic Entertainer (Comedy • 170 WPM)", "detected_style": "Pixar / Stylized 3D World", "intent_summary": "Comedic high-energy storytelling with punchy timing."}
+    if any(w in low for w in ("explain", "teach", "how ", "compare", "vs", "guide", "tutorial", "architecture")):
+        return {"detected_genre": "1. Explainer & Teaching", "detected_archetype": "The Articulate Mentor (Explainer • 145 WPM)", "detected_style": "Whiteboard & 2D Motion Canvas", "intent_summary": "Step-by-step educational breakdown with structured visuals."}
+    if any(w in low for w in ("top ", "best ", "ranking", "list")):
+        return {"detected_genre": "6. Listicle & Comparison ('Top X' / 'Vs.')", "detected_archetype": "The Crisp Analyst (Documentary & Listicle • 155 WPM)", "detected_style": "Clean Modern Editorial Design", "intent_summary": "Ranked comparison with bold visual cards."}
+    if any(w in low for w in ("history", "documentary", "science", "space", "19", "20", "discovery")):
+        return {"detected_genre": "3. Informative & Documentary", "detected_archetype": "The Crisp Analyst (Documentary & Listicle • 155 WPM)", "detected_style": "Cinematic Photorealistic Film", "intent_summary": "Authoritative documentary narration with archival visual framing."}
+    if any(w in low for w in ("motivat", "inspire", "overcome", "mindset", "discipline", "success", "climb")):
+        return {"detected_genre": "5. Motivational & Philosophical", "detected_archetype": "The Resonant Orator (Motivational • 130 WPM)", "detected_style": "Moody Chiaroscuro & Oil Art", "intent_summary": "Resonant philosophical arc escalating to an inspiring climax."}
+    return {"detected_genre": "2. Narrative Storytelling (Fiction & Bedtime)", "detected_archetype": "The Velvet Narrator (Story & Bedtime • 115 WPM)", "detected_style": "Studio Ghibli / Painterly Anime", "intent_summary": "Immersive emotional storytelling with atmospheric continuity."}
+
+
 def build_connected_production_script(
     idea: str,
     mode_name: str,
@@ -1372,30 +1404,38 @@ st.title("🎬 AI Story & Visual Studio")
 st.caption("Connected Human Storytelling • Verified Emotional Voiceover • 5-Tier Scenic Visuals • Explainer Tables & LinkedIn Designer")
 
 with st.sidebar:
-    st.header("1. Platform & Aspect Ratio")
+    st.header("1. Platform & Runtime (Up to 60 Min)")
     selected_mode = st.selectbox("Select Platform Format", tuple(STUDIO_MODES.keys()))
     mode_cfg = STUDIO_MODES[selected_mode]
 
-    st.header("2. Genre & Retention Architecture")
-    selected_genre = st.selectbox("Select Video Genre", tuple(VIDEO_GENRES.keys()))
-    genre_cfg = VIDEO_GENRES[selected_genre]
-    st.info(genre_cfg["prompt_rules"])
-
-    st.header("3. Duration & Visual Style")
     if mode_cfg["is_static"]:
-        slide_count = st.slider("LinkedIn Slides Count", 3, 8, 5)
+        slide_count = st.slider("LinkedIn Slides Count", 3, 10, 5)
         target_minutes = 1.0
     else:
         slide_count = 5
-        target_minutes = st.selectbox("Target Video Length (Minutes)", (0.5, 1.0, 2.0, 5.0, 10.0, 15.0), index=1)
+        dur_choices = {
+            "30 Seconds (Quick Hook)": 0.5,
+            "1.5 Minutes (Standard Short)": 1.5,
+            "5 Minutes (Mini-Episode)": 5.0,
+            "15 Minutes (YouTube Feature)": 15.0,
+            "30 Minutes (Deep Documentary)": 30.0,
+            "60 Minutes (Full 1-Hour Unbroken Movie)": 60.0,
+        }
+        dur_lbl = st.selectbox("Target Video Length", tuple(dur_choices.keys()), index=1)
+        target_minutes = dur_choices[dur_lbl]
 
-    art_style = st.selectbox("Visual Art Direction", tuple(VISUAL_ART_STYLES.keys()))
+    st.header("2. Autonomous AI Director")
+    auto_director = st.checkbox("🧠 Auto-Detect Genre, Tone & Visual Style", value=True)
+    if not auto_director:
+        selected_genre = st.selectbox("Manual Genre", tuple(VIDEO_GENRES.keys()))
+        art_style = st.selectbox("Manual Art Direction", tuple(VISUAL_ART_STYLES.keys()))
+        voice_archetype = st.selectbox("Manual Vocal Archetype", tuple(VOICE_ARCHETYPES.keys()))
+    else:
+        selected_genre = "2. Narrative Storytelling (Fiction & Bedtime)"
+        art_style = "Cinematic Photorealistic Film"
+        voice_archetype = "The Velvet Narrator (Story & Bedtime • 115 WPM)"
 
-    st.header("4. Voice & Vocal Acting")
-    voice_profile = st.selectbox("Narrator Language & Accent", tuple(NARRATOR_VOICE_PROFILES.keys()))
-    default_arch = next((k for k in VOICE_ARCHETYPES if genre_cfg["archetype"] in k), tuple(VOICE_ARCHETYPES.keys())[0])
-    arch_list = tuple(VOICE_ARCHETYPES.keys())
-    voice_archetype = st.selectbox("Vocal Acting Archetype", arch_list, index=arch_list.index(default_arch))
+    voice_profile = st.selectbox("3. Narrator Language & Accent", tuple(NARRATOR_VOICE_PROFILES.keys()))
     enable_score = st.checkbox("Continuous Sidechain Musical Score", value=True, disabled=mode_cfg["is_static"])
 
     with st.expander("API Keys (Optional)"):
@@ -1411,21 +1451,28 @@ for idx_p, (pk, pl) in enumerate(zip(preset_keys, preset_labels)):
         st.session_state["studio_idea"] = PRESET_IDEAS[pk]
 
 idea_input = st.text_area(
-    "Enter your story idea, teaching topic, documentary subject, or LinkedIn brief:",
+    "💡 Just describe your story, lesson, or video idea—the AI will automatically detect the intent, voice acting, and live visuals:",
     value=st.session_state.get("studio_idea", ""),
     height=95,
 )
 if st.button("🚀 Generate Complete Verified Production", type="primary", use_container_width=True):
     if not idea_input.strip():
-        st.warning("Please enter an idea or click one of the 6 genre presets above.")
+        st.warning("Please enter an idea or click one of the presets above.")
         st.stop()
 
     work_dir = os.path.abspath("studio_productions")
     os.makedirs(work_dir, exist_ok=True)
-    progress_bar = st.progress(4, text="Step 1/4: Architecting genre-specific blueprint...")
+    progress_bar = st.progress(3, text="Step 1/4: AI Director analyzing story intent & emotional tone...")
     status_log = st.empty()
 
     try:
+        if auto_director:
+            intent_cfg = auto_detect_production_intent(idea_input.strip(), gemini_key.strip(), groq_key.strip(), hf_token.strip())
+            selected_genre = intent_cfg["detected_genre"]
+            voice_archetype = intent_cfg["detected_archetype"]
+            art_style = intent_cfg["detected_style"]
+            st.info(f"🧠 **AI Director Auto-Configured:** `{selected_genre}` • `{voice_archetype.split(' (')[0]}` • `{art_style}` — *{intent_cfg.get('intent_summary', '')}*")
+
         lang_selected = NARRATOR_VOICE_PROFILES[voice_profile]["language"]
         plan = build_connected_production_script(
             idea=idea_input.strip(),
@@ -1451,86 +1498,53 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
         is_table_mode = plan.get("is_table_layout", False)
         base_seed = random.randint(10000, 99999)
 
-        clip_paths = list()
-        slide_pngs = list()
-        total_runtime = 0.0
-        audible_clips = 0
-        visual_sources = set()
-
         avatar_file = ""
         if not is_table_mode and not mode_cfg["is_static"] and plan.get("layout_type") != "motivational":
             avatar_file = generate_story_character_avatar(plan, work_dir, gemini_key=gemini_key.strip(), hf_token=hf_token.strip())
 
-        for idx, sc in enumerate(scenes):
-            s_num = idx + 1
-            pct = 15 + int((s_num / len(scenes)) * 72)
-            progress_bar.progress(pct, text=f"Producing Scene {s_num}/{len(scenes)} (Vocal Acting + Live Visuals)...")
+        def _process_single_scene_fast(sc_obj: dict) -> dict:
+            s_num = sc_obj["scene_number"]
+            clip_file = os.path.join(work_dir, f"scene_{s_num:03d}.mp4")
+            png_file = os.path.join(work_dir, f"frame_{s_num:03d}.png")
 
             if not mode_cfg["is_static"]:
-                status_log.info(f"🎙️ Synthesizing {voice_archetype.split(' (')[0]} for Scene {s_num}/{len(scenes)}...")
-                sc = synthesize_scene_narration_verified(sc, s_num, voice_profile, lang_selected, work_dir)
-                if sc.get("is_audible"):
-                    audible_clips += 1
-                total_runtime += float(sc.get("duration", 3.5))
+                sc_obj = synthesize_scene_narration_verified(sc_obj, s_num, voice_profile, lang_selected, work_dir)
 
-            status_log.info(f"🖼️ Generating unique scene visual for Scene {s_num}/{len(scenes)}...")
             raw_img, vis_src = acquire_scenic_visual_guaranteed(
-                sc, w, h, seed=base_seed + s_num * 97, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
+                sc_obj, w, h, seed=base_seed + s_num * 97, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
             )
-            visual_sources.add(vis_src)
+            sc_obj["_vis_src"] = vis_src
 
-            png_file = os.path.join(work_dir, f"frame_{s_num:03d}.png")
             if is_table_mode:
-                final_card = compose_editorial_table_frame(raw_img, sc, s_num, len(scenes), is_square=is_sq, language=lang_selected)
+                final_card = compose_editorial_table_frame(raw_img, sc_obj, s_num, len(scenes), is_square=is_sq, language=lang_selected)
                 final_card.save(png_file, "PNG")
-                slide_pngs.append(png_file)
-
+                sc_obj["_png"] = png_file
                 if not mode_cfg["is_static"]:
-                    dur = float(sc.get("duration", 3.5))
-                    clip_file = os.path.join(work_dir, f"scene_{s_num:03d}.mp4")
-                    all_rows = list(sc.get("table_rows") or (("Point", "Detail"),))[:3]
-                    stage_txts = list()
-                    for r_step in range(1, len(all_rows) + 1):
-                        sc_step = dict(sc)
-                        sc_step["table_rows"] = all_rows[:r_step]
-                        st_card = compose_editorial_table_frame(raw_img, sc_step, s_num, len(scenes), is_square=is_sq, language=lang_selected)
-                        st_png = os.path.join(work_dir, f"frame_{s_num:03d}_r{r_step}.png")
-                        st_card.save(st_png, "PNG")
-                        stage_txts.append((st_png, max(0.4, dur / len(all_rows))))
-
-                    seq_file = os.path.join(work_dir, f"seq_{s_num:03d}.txt")
-                    with open(seq_file, "w", encoding="utf-8") as sf:
-                        for sp_p, sp_d in stage_txts:
-                            sf.write(f"file '{os.path.abspath(sp_p).replace(chr(92), '/')}'\n")
-                            sf.write(f"duration {sp_d:.3f}\n")
-                        sf.write(f"file '{os.path.abspath(stage_txts[-1][0]).replace(chr(92), '/')}'\n")
-
+                    dur = float(sc_obj.get("duration", 3.5))
                     subprocess.run(
-                        ("ffmpeg", "-y", "-threads", "2", "-f", "concat", "-safe", "0", "-i", seq_file, "-i", sc["audio_path"], "-vf", "fps=24,format=yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", "-t", str(dur), clip_file),
+                        ("ffmpeg", "-y", "-threads", "1", "-loop", "1", "-i", png_file, "-i", sc_obj["audio_path"], "-vf", "fps=24,format=yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", "-t", str(dur), clip_file),
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
                     )
-                    clip_paths.append(os.path.abspath(clip_file).replace(chr(92), "/"))
+                    sc_obj["_clip"] = os.path.abspath(clip_file).replace(chr(92), "/")
             else:
-                top_badge = str(sc.get("rank_badge") or (plan.get("hook_line", "") if s_num <= 2 else "")).strip()
-                sp_name = sc.get("speaker_label") or plan.get("lead_character_name") or "Story"
-                dur = float(sc.get("duration", 3.5))
-                clip_file = os.path.join(work_dir, f"scene_{s_num:03d}.mp4")
-                env = list(sc.get("rms_envelope") or (0.4, 0.8, 0.5, 0.7))
-
+                top_badge = str(sc_obj.get("rank_badge") or (plan.get("hook_line", "") if s_num <= 2 else "")).strip()
+                sp_name = sc_obj.get("speaker_label") or plan.get("lead_character_name") or "Story"
+                dur = float(sc_obj.get("duration", 3.5))
+                env = list(sc_obj.get("rms_envelope") or (0.4, 0.8, 0.5, 0.7))
                 stage_txts = list()
-                for st_i, w_rat in enumerate((0.28, 0.55, 0.82, 1.00)):
+                for st_i, w_rat in enumerate((0.35, 0.70, 1.00)):
                     amp = float(env[min(len(env) - 1, int(w_rat * (len(env) - 1)))])
                     st_im = compose_scenic_story_frame(
-                        raw_img, sc.get("narration", ""), hook_text=top_badge, is_vertical=is_vert,
+                        raw_img, sc_obj.get("narration", ""), hook_text=top_badge, is_vertical=is_vert,
                         language=lang_selected, word_ratio=w_rat, voice_amp=amp,
                         speaker_name=sp_name, avatar_path=avatar_file,
                     )
                     st_png = os.path.join(work_dir, f"frame_{s_num:03d}_s{st_i}.png")
                     st_im.save(st_png, "PNG")
-                    stage_txts.append((st_png, max(0.3, dur * 0.25)))
-                    if st_i == 3:
+                    stage_txts.append((st_png, max(0.3, dur / 3.0)))
+                    if st_i == 2:
                         st_im.save(png_file, "PNG")
-                        slide_pngs.append(png_file)
+                        sc_obj["_png"] = png_file
 
                 seq_file = os.path.join(work_dir, f"seq_{s_num:03d}.txt")
                 with open(seq_file, "w", encoding="utf-8") as sf:
@@ -1540,10 +1554,34 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
                     sf.write(f"file '{os.path.abspath(stage_txts[-1][0]).replace(chr(92), '/')}'\n")
 
                 subprocess.run(
-                    ("ffmpeg", "-y", "-threads", "2", "-f", "concat", "-safe", "0", "-i", seq_file, "-i", sc["audio_path"], "-vf", "fps=24,format=yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", "-t", str(dur), clip_file),
+                    ("ffmpeg", "-y", "-threads", "1", "-f", "concat", "-safe", "0", "-i", seq_file, "-i", sc_obj["audio_path"], "-vf", "fps=24,format=yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", "-t", str(dur), clip_file),
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
                 )
-                clip_paths.append(os.path.abspath(clip_file).replace(chr(92), "/"))
+                sc_obj["_clip"] = os.path.abspath(clip_file).replace(chr(92), "/")
+            return sc_obj
+
+        # Real-Time Parallel Generation (4x Speed) + Live Preview Feed
+        live_feed_box = st.container()
+        completed_map = {}
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = {pool.submit(_process_single_scene_fast, sc): sc["scene_number"] for sc in scenes}
+            done_cnt = 0
+            for fut in as_completed(futures):
+                res_sc = fut.result()
+                completed_map[res_sc["scene_number"]] = res_sc
+                done_cnt += 1
+                pct = 15 + int((done_cnt / len(scenes)) * 75)
+                progress_bar.progress(pct, text=f"⚡ Real-Time Engine: {done_cnt}/{len(scenes)} scenes rendered...")
+                if done_cnt <= 3 or done_cnt % 5 == 0:
+                    with live_feed_box:
+                        st.image(res_sc["_png"], caption=f"Live Scene #{res_sc['scene_number']}: {sanitize_spoken_prose(res_sc.get('narration', ''))[:85]}", width=420)
+
+        ordered_scenes = [completed_map[i] for i in sorted(completed_map.keys())]
+        slide_pngs = [s["_png"] for s in ordered_scenes if "_png" in s]
+        clip_paths = [s["_clip"] for s in ordered_scenes if "_clip" in s]
+        total_runtime = sum(float(s.get("duration", 3.5)) for s in ordered_scenes)
+        audible_clips = sum(1 for s in ordered_scenes if s.get("is_audible"))
+        visual_sources = {s.get("_vis_src", "AI") for s in ordered_scenes}
 
         if mode_cfg["is_static"]:
             zip_path = os.path.join(work_dir, "linkedin_editorial_deck.zip")
@@ -1557,15 +1595,11 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
                 if os.path.exists(pdf_path):
                     zf.write(pdf_path, "linkedin_carousel.pdf")
             progress_bar.progress(100, text="🎉 LinkedIn 4:5 Editorial Carousel Ready!")
-            status_log.empty()
             st.success(f"💼 **{plan.get('title', 'Visual Presentation')}** ({len(slide_pngs)} Slides • PDF + PNGs)")
             with open(zip_path, "rb") as f:
                 st.download_button("⬇️ Download All LinkedIn Slides + PDF (ZIP)", f, "linkedin_editorial_deck.zip", "application/zip", type="primary")
-            cols = st.columns(min(3, len(slide_pngs)))
-            for i, sp in enumerate(slide_pngs):
-                cols[i % len(cols)].image(sp, caption=f"Slide {i + 1}", use_container_width=True)
         else:
-            progress_bar.progress(92, text="Step 4/4: Stitching scenes & mastering -14 LUFS sidechain audio...")
+            progress_bar.progress(93, text="Step 4/4: Stitching unbroken master video & -14 LUFS sidechain audio...")
             concat_file = os.path.join(work_dir, "concat_list.txt")
             with open(concat_file, "w", encoding="utf-8") as cf:
                 for cp in clip_paths:
@@ -1577,7 +1611,7 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
             final_video = os.path.join(work_dir, "final_story_production.mp4")
             if enable_score:
                 score_wav = os.path.join(work_dir, "continuous_score.wav")
-                build_continuous_emotional_score(scenes, total_runtime + 1.0, score_wav)
+                build_continuous_emotional_score(ordered_scenes, total_runtime + 1.0, score_wav)
                 bgm_gain = float(plan.get("bgm_vol", 0.15))
                 filter_complex = (
                     f"[0:a]asplit=2[vox][sc];"
