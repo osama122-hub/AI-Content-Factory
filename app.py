@@ -31,76 +31,101 @@ import streamlit as st
 # ==============================================================================
 
 STUDIO_MODES = {
-    "🎬 YouTube Long-Form Story (16:9 Cinema + Re-Hooks)": {
-        "aspect_ratio": "16:9",
-        "width": 1280,
-        "height": 720,
-        "is_static": False,
-        "is_table": False,
-        "default_minutes": 2.0,
-        "description": "YouTube 16:9 algorithm-tuned storytelling: 0-15s hook, pattern-interrupt re-hooks every 30s, location-locked scenery, and warm documentary voiceover.",
+    "🎬 YouTube Long-Form (16:9 Cinema + Re-Hooks)": {"aspect_ratio": "16:9", "width": 1280, "height": 720, "is_static": False},
+    "📱 Instagram Reel / Short (9:16 Safe-Zone + Fast Hook)": {"aspect_ratio": "9:16", "width": 720, "height": 1280, "is_static": False},
+    "💼 LinkedIn 4:5 Video Post (1080x1350 Feed-Dominant)": {"aspect_ratio": "4:5", "width": 1080, "height": 1350, "is_static": False},
+    "🖼️ LinkedIn 4:5 Carousel Deck (1080x1350 PDF + PNGs)": {"aspect_ratio": "4:5", "width": 1080, "height": 1350, "is_static": True},
+}
+
+VIDEO_GENRES = {
+    "1. Explainer & Teaching": {
+        "archetype": "The Articulate Mentor",
+        "layout": "table",
+        "bgm_vol": 0.12,
+        "music_mood": "corporate",
+        "prompt_rules": (
+            "Simplify complex ideas into step-by-step mental models. "
+            "Use bold 2-4 word headers, progressive 3-row comparison tables, and clean whiteboard/2D illustration prompts. "
+            "Include curious questions ('Why does this happen?') followed by crisp answers."
+        ),
     },
-    "📱 Instagram Reel / Short (9:16 Safe-Zone + Fast Hook)": {
-        "aspect_ratio": "9:16",
-        "width": 720,
-        "height": 1280,
-        "is_static": False,
-        "is_table": False,
-        "default_minutes": 0.5,
-        "description": "Instagram 9:16 mobile-first layout: top curiosity hook, UI safe-zone captions (clear of right/bottom buttons), and high-energy emotional or comedic pacing.",
+    "2. Narrative Storytelling (Fiction & Bedtime)": {
+        "archetype": "The Velvet Narrator",
+        "layout": "story",
+        "bgm_vol": 0.16,
+        "music_mood": "emotional",
+        "prompt_rules": (
+            "Immerse the viewer in an emotional arc with sensory warmth and environmental continuity. "
+            "Show emotion through weather, golden-hour or neon-rain lighting shifts, and character expressions. "
+            "Write deeply human spoken prose with natural '...' breath pauses."
+        ),
     },
-    "📊 Explainer Video (16:9 Visuals + Data Tables)": {
-        "aspect_ratio": "16:9",
-        "width": 1280,
-        "height": 720,
-        "is_static": False,
-        "is_table": True,
-        "default_minutes": 1.5,
-        "description": "High-retention 16:9 explainer combining concept diagrams with clean executive comparison tables and authoritative narration.",
+    "3. Informative & Documentary": {
+        "archetype": "The Crisp Analyst",
+        "layout": "documentary",
+        "bgm_vol": 0.15,
+        "music_mood": "tense",
+        "prompt_rules": (
+            "Deliver high-density facts, historical dates, and real-world breakdowns. "
+            "Anchor every scene with a crisp lower-third location/date tag ('source_tag') and punchy contrast transitions ('However,', 'In reality,')."
+        ),
     },
-    "💼 LinkedIn 4:5 Video Post (1080x1350 Feed-Dominant)": {
-        "aspect_ratio": "4:5",
-        "width": 1080,
-        "height": 1350,
-        "is_static": False,
-        "is_table": True,
-        "default_minutes": 0.75,
-        "description": "LinkedIn 4:5 vertical video takes 25% more mobile screen real estate than square—paired with executive data tables and crisp voiceover.",
+    "4. Entertainment & Comedy": {
+        "archetype": "The Dynamic Entertainer",
+        "layout": "comedy",
+        "bgm_vol": 0.20,
+        "music_mood": "playful",
+        "prompt_rules": (
+            "Trigger immediate dopamine, surprise, and sharp humor! "
+            "Use exaggerated visual gags, rapid comedic timing, '(laughs)' cues, and punchy setups before every punchline."
+        ),
     },
-    "🖼️ LinkedIn 4:5 Carousel Deck (1080x1350 PDF + PNGs)": {
-        "aspect_ratio": "4:5",
-        "width": 1080,
-        "height": 1350,
-        "is_static": True,
-        "is_table": True,
-        "default_minutes": 1.0,
-        "description": "LinkedIn's highest-reach 4:5 document carousel format: exports swipeable 1080x1350 infographic slides as both PDF and PNG ZIP.",
+    "5. Motivational & Philosophical": {
+        "archetype": "The Resonant Orator",
+        "layout": "motivational",
+        "bgm_vol": 0.22,
+        "music_mood": "uplifting",
+        "prompt_rules": (
+            "Shift mindset and inspire action using symbolic visual metaphors (climbing peaks, storms clearing, silhouettes). "
+            "Start intimate and vulnerable, escalating in scale and brightness to a powerful climax."
+        ),
+    },
+    "6. Listicle & Comparison ('Top X' / 'Vs.')": {
+        "archetype": "The Crisp Analyst",
+        "layout": "listicle",
+        "bgm_vol": 0.18,
+        "music_mood": "uplifting",
+        "prompt_rules": (
+            "Satisfy curiosity through structured ranking (#5 down to #1) or head-to-head VS comparison. "
+            "Every scene must include a bold 'rank_badge' (e.g. '#3 • EDGE LATENCY') and crisp side-by-side table metrics."
+        ),
     },
 }
 
-TONE_DIRECTIONS = {
-    "Auto-Detect from Story (Recommended)": "Match the natural emotional arc of the topic automatically.",
-    "Deeply Emotional & Heartfelt": "Write with raw human vulnerability, sensory warmth, poignant pauses, and tearful emotional payoff.",
-    "Funny, Witty & Entertaining": "Write with sharp comedic timing, playful irony, relatable humor, lively banter, and entertaining punchlines.",
-    "High-Tension Mystery & Suspense": "Write with gripping curiosity gaps, whispered tension, dramatic reveals, and cliffhanger transitions.",
-    "Inspiring & Motivational": "Write with uplifting energy, vivid metaphors, triumphant momentum, and empowering takeaways.",
+VOICE_ARCHETYPES = {
+    "The Articulate Mentor (Explainer • 145 WPM)": {"rate": "+2%", "pitch": "+1Hz", "vol": "+4%", "pause_ms": 480, "p_mult": 1.01, "t_mult": 1.02},
+    "The Velvet Narrator (Story & Bedtime • 115 WPM)": {"rate": "-14%", "pitch": "-4Hz", "vol": "-2%", "pause_ms": 850, "p_mult": 0.95, "t_mult": 0.88},
+    "The Dynamic Entertainer (Comedy • 170 WPM)": {"rate": "+16%", "pitch": "+6Hz", "vol": "+9%", "pause_ms": 180, "p_mult": 1.07, "t_mult": 1.14},
+    "The Crisp Analyst (Documentary & Listicle • 155 WPM)": {"rate": "+7%", "pitch": "+0Hz", "vol": "+5%", "pause_ms": 260, "p_mult": 1.00, "t_mult": 1.06},
+    "The Resonant Orator (Motivational • 130 WPM)": {"rate": "-6%", "pitch": "-5Hz", "vol": "+7%", "pause_ms": 520, "p_mult": 0.94, "t_mult": 0.94},
 }
 
 VISUAL_ART_STYLES = {
     "Cinematic Photorealistic Film": "cinematic 35mm film still, dramatic natural lighting, shallow depth of field, atmospheric realism, 8k",
     "Studio Ghibli / Painterly Anime": "hand-painted anime background art, lush atmospheric watercolor skies, warm golden hour lighting, studio anime scenery",
     "Pixar / Stylized 3D World": "stylized 3D animated film environment, rich volumetric lighting, expressive color palette, detailed textures",
-    "Moody Noir & Oil Painting": "textured digital oil painting, chiaroscuro lighting, deep shadows, rich emotional brushwork",
-    "Clean Modern Editorial Design": "sleek modern minimalist visual illustration, clean geometric composition, soft studio lighting",
+    "Whiteboard & 2D Motion Canvas": "clean uncluttered 2D educational vector diagram on soft off-white canvas, crisp visual icons, modern flat illustration",
+    "Moody Chiaroscuro & Oil Art": "high-contrast chiaroscuro digital painting, dramatic silhouettes, glowing light rays, deep shadows",
 }
 
 PRESET_IDEAS = {
-    "YouTube": "In 1998 Lahore, an old clockmaker discovers a brass pocket watch that ticks backward every time rain falls on the Walled City rooftops, revealing memories of his lost brother.",
-    "Instagram": "On a stormy night in 1924, a lonely lighthouse keeper receives a Morse code signal from a ship that sank forty years earlier.",
-    "Explainer": "Compare Edge AI on laptops versus Cloud GPU servers: break down latency, monthly cost, offline privacy, and visual rendering workflow.",
-    "LinkedIn": "5 lessons from building an automated AI content studio on a standard CPU laptop without expensive cloud GPUs.",
+    "Explainer": "How Neural Voice Synthesis works: step-by-step mental model comparing Text Analysis, Prosody Curves, and WaveNet Vocoders.",
+    "Story": "In 1998 Lahore, an old clockmaker discovers a brass pocket watch that ticks backward every time rain falls on the Walled City rooftops.",
+    "Documentary": "The untold history of the 1977 Voyager Golden Record: how scientists encoded Earth's sounds and greetings for interstellar space.",
+    "Comedy": "A medieval knight tries to return a malfunctioning 'magic' sword to a sarcastic blacksmith who insists it's a user error.",
+    "Motivational": "Why the darkest valley before dawn is where unbreakable resilience is forged—climbing out of failure one step at a time.",
+    "Listicle": "Top 5 AI Breakthroughs Transforming Solo Video Creators in 2026: ranked by speed, cost savings, and visual quality.",
 }
-
 def _extract_valid_json(raw_response: str) -> dict:
     # Safely extracts and parses JSON objects even if wrapped in markdown or conversational prose.
     if not raw_response or not isinstance(raw_response, str):
@@ -281,6 +306,7 @@ def audit_and_repair_script(plan: dict) -> dict:
 def build_connected_production_script(
     idea: str,
     mode_name: str,
+    genre_name: str,
     art_style_name: str,
     language: str,
     target_minutes: float,
@@ -291,8 +317,10 @@ def build_connected_production_script(
     progress_cb=None,
 ) -> dict:
     cfg = STUDIO_MODES[mode_name]
+    g_cfg = VIDEO_GENRES[genre_name]
     is_static = cfg["is_static"]
-    is_table = cfg["is_table"]
+    layout_type = g_cfg["layout"]
+    is_table_layout = layout_type in ("table", "listicle")
     style_desc = VISUAL_ART_STYLES.get(art_style_name, art_style_name)
 
     if is_static:
@@ -303,18 +331,18 @@ def build_connected_production_script(
         batch_size = 8
 
     if progress_cb:
-        progress_cb(f"Architecting unified blueprint ({total_items} {'slides' if is_static else 'connected scenes'})...")
+        progress_cb(f"Architecting {genre_name} blueprint ({total_items} {'slides' if is_static else 'scenes'})...")
 
     num_batches = max(1, math.ceil(total_items / batch_size))
     blueprint_sys = (
-        f"You are an acclaimed Showrunner & Creative Director. Plan a cohesive {mode_name} in {language}. "
+        f"You are an Emmy-winning Showrunner. Plan a {genre_name} production for {mode_name} in {language}. "
         'Return ONLY valid JSON with keys: '
         '"title" (compelling title), '
-        '"hook_line" (a 6-10 word curiosity hook in ' + language + '), '
-        '"world_setting" (consistent era, setting, and atmosphere in English), '
-        '"color_atmosphere" (lighting and color palette in English), '
-        '"lead_character_name" (protagonist name for Story mode, or "Instructor" for Explainer/LinkedIn), '
-        '"lead_character_visual" (concise visual portrait description of the character in English, e.g. "warm young clockmaker in vintage waistcoat, expressive eyes"), '
+        '"hook_line" (a 6-9 word 3-second visual/curiosity hook in ' + language + '), '
+        '"world_setting" (consistent era, environment, and visual seed lock in English), '
+        '"color_atmosphere" (unified color grading LUT description in English), '
+        '"lead_character_name" (protagonist/host name), '
+        '"lead_character_visual" (consistent visual portrait description in English), '
         '"beat_outlines" (list of ' + str(num_batches) + ' sequential act summaries).'
     )
     blueprint, engine_used = _query_llm_resilient(
@@ -327,7 +355,7 @@ def build_connected_production_script(
 
     outlines = list(blueprint.get("beat_outlines") or ())
     while len(outlines) < num_batches:
-        outlines.append(f"Act {len(outlines) + 1}: Continuation of {idea}")
+        outlines.append(f"Part {len(outlines) + 1}: Continuation of {idea}")
 
     all_scenes = list()
     previous_sentence = ""
@@ -339,49 +367,33 @@ def build_connected_production_script(
             break
 
         if progress_cb:
-            progress_cb(f"Writing {'Editorial Slides' if is_static else f'Act {b_idx + 1}/{num_batches}'} ({len(all_scenes) + 1}-{len(all_scenes) + items_in_batch})...")
+            progress_cb(f"Writing Act {b_idx + 1}/{num_batches} ({len(all_scenes) + 1}-{len(all_scenes) + items_in_batch})...")
 
         continuity_hint = (
-            f'The previous scene ended with: "{previous_sentence}". Your first scene MUST directly continue that exact moment.'
+            f'Previous scene ended with: "{previous_sentence}". Directly continue that exact thought and momentum.'
             if previous_sentence
-            else "Open with a vivid sensory hook that immediately pulls the viewer into the story."
+            else "Open immediately with a 3-second visual hook—never a slow intro."
         )
 
-        if is_table:
-            batch_sys = (
-                f"Write {items_in_batch} structured teaching/explainer {'slides' if is_static else 'video scenes'} in {language} for '{blueprint.get('title', 'Presentation')}'. "
-                f"Theme: {blueprint.get('world_setting', idea)}. {continuity_hint} "
-                "Every scene MUST teach a specific step, provide a unique English illustration prompt ('scene_visual') showing the exact concept/diagram, and include a crisp comparison table. "
-                'Return ONLY valid JSON with key "scenes" containing objects with keys: '
-                '"headline" (bold title, max 6 words in ' + language + '), '
-                '"narration" (clear, engaging 20-28 word teaching explanation in ' + language + '), '
-                '"emotion" (one of: "warm", "inspiring", "joyful", "dramatic", "calm"), '
-                '"music_mood" (one of: "corporate", "uplifting", "emotional", "calm"), '
-                '"scene_visual" (unique English visual diagram/illustration of this exact teaching point, NO text inside image), '
-                '"search_keywords" (3 simple English nouns for photo backup), '
-                '"table_headers" (list of 2 or 3 short column headers in ' + language + '), '
-                '"table_rows" (list of 3 rows, each a list of 2-3 concise cells in ' + language + '), '
-                '"key_takeaway" (1 short bottom takeaway badge in ' + language + ').'
-            )
-        else:
-            batch_sys = (
-                f"Write {items_in_batch} deeply connected story scenes in {language} for '{blueprint.get('title', 'Story')}'. "
-                f"World Setting: {blueprint.get('world_setting', idea)}. Lighting: {blueprint.get('color_atmosphere', 'cinematic lighting')}. "
-                f"Lead Character: {blueprint.get('lead_character_name', 'Storyteller')} ({blueprint.get('lead_character_visual', '')}). "
-                f"{continuity_hint} "
-                "CRITICAL RULES: "
-                "1) Every single scene MUST have its OWN unique visual action/scenery ('scene_visual') reflecting the exact events happening in that line—never repeat the same visual! "
-                "2) Every scene MUST flow seamlessly from the previous scene like one continuous movie. "
-                "3) Use natural human emotion and punctuation (commas, '...', '!', '(laughs)', '(sighs)'). NEVER use [NARRATOR] or [PAUSE] brackets. "
-                'Return ONLY valid JSON with key "scenes" containing objects with keys: '
-                '"speaker_label" (character name speaking or narrating this line), '
-                '"narration" (20-30 words of emotionally resonant spoken story in ' + language + '), '
-                '"emotion" (one of: "warm", "heartbroken", "laughing", "funny", "inspiring", "tense", "dramatic", "whisper", "calm"), '
-                '"music_mood" (one of: "emotional", "playful", "tense", "uplifting", "calm"), '
-                '"camera_motion" (one of: "push_in", "pull_back", "pan_right", "pan_left"), '
-                '"scene_visual" (unique English description of the exact action, scenery, and lighting for THIS scene, NO text), '
-                '"search_keywords" (3 simple English nouns describing this scene).'
-            )
+        batch_sys = (
+            f"Write {items_in_batch} connected scenes in {language} for '{blueprint.get('title', 'Production')}' in genre '{genre_name}'. "
+            f"Genre Architecture Rules: {g_cfg['prompt_rules']} "
+            f"Consistent World & Color Lock: {blueprint.get('world_setting', idea)} | {blueprint.get('color_atmosphere', 'cinematic lighting')}. "
+            f"{continuity_hint} "
+            "CRITICAL: Every scene MUST have its own unique 'scene_visual' matching the exact nouns spoken in 'narration'. Never use [NARRATOR] or [PAUSE] brackets. "
+            'Return ONLY valid JSON with key "scenes" containing objects with keys: '
+            '"rank_badge" (e.g. "#5 • TOPIC" for listicles, "STEP 01" for explainers, or location/date tag for documentaries, else ""), '
+            '"headline" (bold 2-5 word header in ' + language + '), '
+            '"speaker_label" (speaker/host name), '
+            '"narration" (18-28 words of genre-authentic spoken prose in ' + language + '), '
+            '"emotion" (one of: "warm", "heartbroken", "laughing", "funny", "inspiring", "tense", "dramatic", "whisper", "calm"), '
+            '"camera_motion" (one of: "push_in", "pull_back", "pan_right", "pan_left"), '
+            '"scene_visual" (unique English visual prompt reflecting THIS exact scene, zero text inside image), '
+            '"search_keywords" (3 simple English nouns for photo backup), '
+            '"table_headers" (list of 2-3 short headers in ' + language + '), '
+            '"table_rows" (list of 3 rows of 2-3 short cells in ' + language + '), '
+            '"key_takeaway" (1 crisp bottom takeaway in ' + language + ').'
+        )
 
         batch_data, _ = _query_llm_resilient(
             batch_sys,
@@ -397,17 +409,20 @@ def build_connected_production_script(
             raw_sc["scene_number"] = scene_counter
             raw_sc["style_prompt"] = style_desc
             raw_sc["world_setting"] = blueprint.get("world_setting", "")
-            raw_sc["color_atmosphere"] = blueprint.get("color_atmosphere", "")
+            raw_sc["music_mood"] = g_cfg["music_mood"]
             all_scenes.append(raw_sc)
             previous_sentence = str(raw_sc.get("narration") or "").strip()
             scene_counter += 1
 
     blueprint["scenes"] = all_scenes
     blueprint["mode_name"] = mode_name
+    blueprint["genre_name"] = genre_name
+    blueprint["layout_type"] = layout_type
+    blueprint["is_table_layout"] = is_table_layout
+    blueprint["bgm_vol"] = g_cfg["bgm_vol"]
     blueprint["language"] = language
     blueprint["engine_used"] = engine_used
     return audit_and_repair_script(blueprint)
-
 
 # ==============================================================================
 # PART 2: EMOTIONAL INTELLIGENCE, HUMAN BREATH PACING & PROSODY ENGINE
@@ -800,9 +815,14 @@ def _synthesize_single_phrase_guaranteed(
     phrase_emotion: str,
     voice_cfg: dict,
     out_mp3: str,
+    archetype_name: str = "The Velvet Narrator (Story & Bedtime • 115 WPM)",
 ) -> str:
-    # Synthesizes one emotional phrase with automatic failover across Edge-TTS and pitch-shaped gTTS.
     curve = HUMAN_EMOTION_CURVES.get(phrase_emotion, HUMAN_EMOTION_CURVES["warm"])
+    arch = VOICE_ARCHETYPES.get(archetype_name, VOICE_ARCHETYPES["The Velvet Narrator (Story & Bedtime • 115 WPM)"])
+
+    # Blend archetype baseline WPM/pitch with micro-clause emotion
+    use_rate = arch["rate"] if phrase_emotion in ("warm", "calm") else curve["edge_rate"]
+    use_pitch = arch["pitch"] if phrase_emotion in ("warm", "calm") else curve["edge_pitch"]
 
     for attempt, neural_voice in enumerate((voice_cfg["primary"], voice_cfg["backup"])):
         try:
@@ -812,8 +832,8 @@ def _synthesize_single_phrase_guaranteed(
                 _run_edge_tts_async(
                     text=phrase_text,
                     voice=neural_voice,
-                    rate=curve["edge_rate"],
-                    pitch=curve["edge_pitch"],
+                    rate=use_rate,
+                    pitch=use_pitch,
                     volume=curve["edge_volume"],
                     out_path=out_mp3,
                 )
@@ -830,13 +850,13 @@ def _synthesize_single_phrase_guaranteed(
         text=phrase_text,
         lang=voice_cfg["gtts_lang"],
         tld=voice_cfg["gtts_tld"],
-        slow=(phrase_emotion in ("heartbroken", "whisper")),
+        slow=(phrase_emotion in ("heartbroken", "whisper") or "Velvet" in archetype_name),
     )
     tts.save(raw_gtts_mp3)
 
-    p_factor = round(voice_cfg["pitch_shift"] * curve["ffmpeg_pitch"], 3)
-    t_factor = round(curve["ffmpeg_tempo"] / p_factor, 3)
-    t_factor = max(0.75, min(1.35, t_factor))
+    p_factor = round(voice_cfg["pitch_shift"] * curve["ffmpeg_pitch"] * arch["p_mult"], 3)
+    t_factor = round((curve["ffmpeg_tempo"] * arch["t_mult"]) / p_factor, 3)
+    t_factor = max(0.75, min(1.38, t_factor))
     audio_filter = f"asetrate=24000*{p_factor},aresample=44100,atempo={t_factor}"
 
     res = subprocess.run(
@@ -849,7 +869,7 @@ def _synthesize_single_phrase_guaranteed(
     elif os.path.exists(raw_gtts_mp3):
         os.remove(raw_gtts_mp3)
 
-    return "gTTS Emotional"
+    return "gTTS Archetype"
 
 def _generate_silence_mp3(duration_sec: float, out_mp3: str):
     subprocess.run(
@@ -864,12 +884,12 @@ def _generate_silence_mp3(duration_sec: float, out_mp3: str):
     )
 
 def _master_vocal_track(raw_mp3: str, mastered_mp3: str):
-    # Applies warm broadcast vocal EQ, gentle compression, and -16 LUFS loudness normalization.
+    # Masters dialogue to YouTube -14 LUFS standard with -3 dB true-peak ceiling
     filter_chain = (
         "highpass=f=80,"
         "equalizer=f=3200:t=q:w=1.5:g=2.5,"
-        "acompressor=threshold=-18dB:ratio=2.4:attack=15:release=120,"
-        "loudnorm=I=-16:TP=-1.5:LRA=11"
+        "acompressor=threshold=-16dB:ratio=2.6:attack=12:release=110,"
+        "loudnorm=I=-14:TP=-3.0:LRA=9"
     )
     proc = subprocess.run(
         ("ffmpeg", "-y", "-i", raw_mp3, "-af", filter_chain, "-c:a", "libmp3lame", "-ar", "44100", "-b:a", "192k", mastered_mp3),
