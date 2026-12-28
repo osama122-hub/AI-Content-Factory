@@ -1292,4 +1292,12 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
             q4.metric("Gate 4: Broadcast MP4", "PASS" if bqa.get("passed") else "CHECK", f"{bqa.get('duration', 0)} sec")
 
             st.success(f"🎉 **{plan.get('title', 'Story Production')}** is ready!")
+            st.video(final_video)
+            with open(final_video, "rb") as vf:
+                st.download_button("⬇️ Download Complete MP4", vf, "final_story_production.mp4", "video/mp4", type="primary")
+
+    except Exception as exc:
+        st.error(f"Production paused: {exc}")
+        st.code(traceback.format_exc())
+
 
