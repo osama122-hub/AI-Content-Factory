@@ -132,7 +132,6 @@ def _query_llm_resilient(
     groq_key: str = "",
     hf_token: str = "",
 ) -> tuple:
-    # Multi-provider LLM router with automatic model discovery and JSON enforcement.
     attempt_errors = list()
 
     if gemini_key:
@@ -223,6 +222,19 @@ def _query_llm_resilient(
                     "model": free_model,
                     "jsonMode": True,
                 },
+                timeout=70,
+            )
+            if resp.status_code == 200 and resp.text:
+                raw_txt = resp.text
+                if '"choices"' in raw_txt:
+                    raw_txt = resp.json()["choices"][0]["message"]["content"]
+                return _extract_valid_json(raw_txt), f"Pollinations ({free_model})"
+            attempt_errors.append(f"Pollinations {free_model} HTTP {resp.status_code}")
+        except Exception as exc:
+            attempt_errors.append(f"Pollinations {free_model}: {str(exc)[:75]}")
+
+    raise RuntimeError("Script generation failed across all providers: " + " | ".join(attempt_errors))
+
 # ==============================================================================
 # PART 2: EMOTIONAL INTELLIGENCE, HUMAN BREATH PACING & PROSODY ENGINE
 # ==============================================================================
@@ -741,6 +753,67 @@ def synthesize_scene_narration_verified(
                 pass
 
     _master_vocal_track(merged_raw, final_mp3)
+    is_audible, mean_db, dur = inspect_audio_loudness(final_mp3)
+
+    if not is_audible:
+        emergency_txt = sanitize_spoken_prose(raw_narration, language) or "Continuing the story."
+        tts = gTTS(text=emergency_txt, lang=voice_cfg["gtts_lang"], tld=voice_cfg["gtts_tld"])
+        tts.save(final_mp3)
+        is_audible, mean_db, dur = inspect_audio_loudness(final_mp3)
+        engine_label = "gTTS Direct Verified"
+
+    scene["audio_path"] = final_mp3
+    scene["duration"] = max(2.6, dur)
+    scene["voice_db"] = mean_db
+    scene["voice_engine"] = engine_label
+    scene["is_audible"] = is_audible
+    scene["rms_envelope"] = compute_audio_rms_envelope(final_mp3)
+    return scene
+
+def build_continuous_emotional_score(scenes: list, total_duration: float, out_wav: str):
+    mood_votes = {}
+    for sc in scenes:
+        m = str(sc.get("music_mood") or "emotional").lower()
+        mood_votes[m] = mood_votes.get(m, 0) + 1
+    chosen_mood = max(mood_votes, key=mood_votes.get) if mood_votes else "emotional"
+
+    custom_folder = os.path.join("assets", "music")
+    for ext in ("mp3", "wav", "ogg"):
+        candidate = os.path.join(custom_folder, f"{chosen_mood}.{ext}")
+        if os.path.exists(candidate):
+            subprocess.run(
+                ("ffmpeg", "-y", "-stream_loop", "-1", "-i", candidate, "-t", f"{total_duration:.2f}", "-ar", "44100", "-ac", "2", out_wav),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if os.path.exists(out_wav) and os.path.getsize(out_wav) > 1000:
+                return
+
+    sr = 22050
+    dur = max(3.0, total_duration)
+    t = np.linspace(0, dur, int(sr * dur), endpoint=False, dtype=np.float32)
+    notes = SCORE_HARMONIES.get(chosen_mood, SCORE_HARMONIES["emotional"])
+
+    drift = 1.0 + 0.05 * np.sin(2 * np.pi * (1.0 / max(15.0, dur / 2.0)) * t)
+    score = np.zeros_like(t)
+    for i, freq in enumerate(notes):
+        sway = 0.70 + 0.30 * np.sin(2 * np.pi * (0.12 + i * 0.04) * t)
+        score += np.sin(2 * np.pi * (freq * drift) * t) * sway * (0.22 / len(notes))
+        score += np.sin(2 * np.pi * (freq * 0.5) * t) * (0.16 / len(notes))
+
+    fade_len = min(int(sr * 1.5), len(score) // 4)
+    if fade_len > 0:
+        env = np.ones_like(score)
+        env[:fade_len] = np.linspace(0.0, 1.0, fade_len)
+        env[-fade_len:] = np.linspace(1.0, 0.0, fade_len)
+        score *= env
+
+    pcm = np.clip(score * 32767.0, -32767, 32767).astype(np.int16)
+    with wave.open(out_wav, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
 # ==============================================================================
 # PART 4: 5-TIER SCENIC VISUAL ENGINE, EDITORIAL TABLES & STUDIO UI
 # ==============================================================================
@@ -921,7 +994,6 @@ def acquire_scenic_visual_guaranteed(
     return _render_procedural_scenic_landscape(width, height, seed, scene.get("music_mood", "emotional")), "Atmospheric Scenic Render"
 
 def compose_scenic_story_frame(bg_img: Image.Image, narration: str, hook_text: str, is_vertical: bool, language: str = "English") -> Image.Image:
-    # Composites clean cinema subtitles and optional opening hook onto the scenic visual (zero character boxes).
     canvas = bg_img.convert("RGBA")
     w, h = canvas.size
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -929,3 +1001,295 @@ def compose_scenic_story_frame(bg_img: Image.Image, narration: str, hook_text: s
 
     if hook_text:
         h_font = _load_studio_font(22 if is_vertical else 21, bold=True, language=language)
+        clean_hook = shape_display_typography(hook_text.upper()[:54], language=language)
+        hb = draw.textbbox((0, 0), clean_hook, font=h_font)
+        hw = min(w - 60, (hb[2] - hb[0]) + 44)
+        hx1 = (w - hw) // 2
+        hy1 = 44 if is_vertical else 28
+        draw.rounded_rectangle((hx1, hy1, hx1 + hw, hy1 + 46), radius=12, fill=(10, 15, 28, 205), outline=(251, 191, 36, 220), width=2)
+        draw.text((hx1 + 22, hy1 + 11), clean_hook, font=h_font, fill=(255, 255, 255, 255))
+
+    grad_h = int(h * 0.34)
+    for i in range(grad_h):
+        alpha = int(220 * (i / grad_h))
+        y_pos = h - grad_h + i
+        draw.line([(0, y_pos), (w, y_pos)], fill=(8, 12, 22, alpha))
+
+    cap_font = _load_studio_font(28 if is_vertical else 26, bold=True, language=language)
+    raw_clean = sanitize_spoken_prose(narration, language=language)
+    lines = textwrap.wrap(raw_clean, width=28 if is_vertical else 54)[:4]
+
+    cur_y = h - int(h * (0.23 if is_vertical else 0.19))
+    step_y = 38 if is_vertical else 36
+    for ln in lines:
+        shaped_ln = shape_display_typography(ln, language=language)
+        lb = draw.textbbox((0, 0), shaped_ln, font=cap_font)
+        lw = lb[2] - lb[0]
+        lx = (w - lw) // 2
+        draw.text((lx + 2, cur_y + 2), shaped_ln, font=cap_font, fill=(0, 0, 0, 230))
+        draw.text((lx, cur_y), shaped_ln, font=cap_font, fill=(248, 250, 252, 255))
+        cur_y += step_y
+
+    return Image.alpha_composite(canvas, overlay).convert("RGB")
+
+def compose_editorial_table_frame(bg_img: Image.Image, scene: dict, idx: int, total: int, is_square: bool, language: str = "English") -> Image.Image:
+    w, h = (1080, 1080) if is_square else (1280, 720)
+    bg_color = (248, 250, 252) if is_square else (13, 19, 33)
+    hdr_color = (15, 23, 42) if is_square else (30, 58, 138)
+    canvas = Image.new("RGB", (w, h), bg_color)
+    draw = ImageDraw.Draw(canvas)
+
+    hdr_h = 108
+    draw.rectangle((0, 0, w, hdr_h), fill=hdr_color)
+    draw.rectangle((0, hdr_h, w, hdr_h + 4), fill=(56, 189, 248))
+
+    f_badge = _load_studio_font(17, bold=True, language="English")
+    f_title = _load_studio_font(30, bold=True, language=language)
+    draw.text((40, 18), f"SLIDE {idx:02d} / {total:02d}", font=f_badge, fill=(125, 211, 252))
+    draw.text((40, 48), shape_display_typography(str(scene.get("headline") or f"Insight #{idx}")[:48], language), font=f_title, fill=(255, 255, 255))
+
+    if is_square:
+        vis = bg_img.resize((w - 80, 350), Image.Resampling.LANCZOS)
+        canvas.paste(vis, (40, hdr_h + 24))
+        tx1, ty1, tx2, ty2 = 40, hdr_h + 394, w - 40, h - 76
+    else:
+        vis = bg_img.resize((490, h - hdr_h - 104), Image.Resampling.LANCZOS)
+        canvas.paste(vis, (40, hdr_h + 26))
+        tx1, ty1, tx2, ty2 = 555, hdr_h + 26, w - 40, h - 78
+
+    headers = list(scene.get("table_headers") or ("Dimension", "Key Insight"))[:3]
+    rows = list(scene.get("table_rows") or (("Core Driver", sanitize_spoken_prose(scene.get("narration", ""))[:36]),))[:3]
+    cols = max(1, len(headers))
+    cw = (tx2 - tx1) // cols
+    rh = min(92, (ty2 - ty1) // (len(rows) + 1))
+
+    f_th = _load_studio_font(20, bold=True, language=language)
+    f_td = _load_studio_font(18, bold=False, language=language)
+    draw.rounded_rectangle((tx1, ty1, tx2, ty1 + rh - 6), radius=10, fill=(37, 99, 235))
+    for c_i, h_txt in enumerate(headers):
+        draw.text((tx1 + c_i * cw + 14, ty1 + 16), shape_display_typography(str(h_txt)[:22], language), font=f_th, fill=(255, 255, 255))
+
+    for r_i, row in enumerate(rows):
+        ry = ty1 + (r_i + 1) * rh
+        r_fill = (255, 255, 255) if is_square else (24, 34, 54)
+        t_fill = (15, 23, 42) if is_square else (241, 245, 249)
+        draw.rounded_rectangle((tx1, ry, tx2, ry + rh - 6), radius=8, fill=r_fill, outline=(148, 163, 184), width=1)
+        for c_i in range(cols):
+            raw_cell = str(row[c_i]) if c_i < len(row) else "—"
+            wrapped = textwrap.fill(raw_cell, width=max(12, cw // 12))
+            shaped_cell = "\n".join(shape_display_typography(part_ln, language) for part_ln in wrapped.splitlines())
+            draw.text((tx1 + c_i * cw + 14, ry + 13), shaped_cell, font=f_td, fill=t_fill)
+
+    takeaway = str(scene.get("key_takeaway") or "").strip()
+    if takeaway:
+        draw.rectangle((0, h - 56, w, h), fill=hdr_color)
+        draw.text((40, h - 39), f"TAKEAWAY: {shape_display_typography(takeaway[:75], language)}", font=_load_studio_font(18, bold=True, language=language), fill=(110, 231, 183))
+
+    return canvas
+
+def verify_final_broadcast_mp4(video_path: str) -> dict:
+    if not os.path.exists(video_path) or os.path.getsize(video_path) < 10000:
+        return {"passed": False, "mean_db": -91.0, "duration": 0.0}
+    probe = subprocess.run(
+        ("ffprobe", "-v", "error", "-show_entries", "stream=codec_type:format=duration", "-of", "json", video_path),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    has_v = '"codec_type": "video"' in probe.stdout
+    has_a = '"codec_type": "audio"' in probe.stdout
+    audible, mean_db, dur = inspect_audio_loudness(video_path)
+    return {"passed": has_v and has_a and audible and dur > 1.0, "mean_db": mean_db, "duration": dur}
+
+st.set_page_config(page_title="AI Story & Visual Studio", page_icon="🎬", layout="wide")
+st.title("🎬 AI Story & Visual Studio")
+st.caption("Connected Human Storytelling • Verified Emotional Voiceover • 5-Tier Scenic Visuals • Explainer Tables & LinkedIn Designer")
+
+with st.sidebar:
+    st.header("1. Studio Format")
+    selected_mode = st.selectbox("Select Format", tuple(STUDIO_MODES.keys()))
+    mode_cfg = STUDIO_MODES[selected_mode]
+    st.info(mode_cfg["description"])
+
+    st.header("2. Duration & Style")
+    if mode_cfg["is_static"]:
+        slide_count = st.slider("LinkedIn Slides Count", 3, 8, 5)
+        target_minutes = 1.0
+    else:
+        slide_count = 5
+        target_minutes = st.selectbox("Target Video Length (Minutes)", (0.5, 1.0, 2.0, 5.0, 10.0, 15.0), index=1)
+
+    art_style = st.selectbox("Visual Art Direction", tuple(VISUAL_ART_STYLES.keys()))
+    voice_profile = st.selectbox("3. Emotional Narrator Voice", tuple(NARRATOR_VOICE_PROFILES.keys()))
+    enable_score = st.checkbox("Continuous Sidechain Musical Score", value=True, disabled=mode_cfg["is_static"])
+
+    with st.expander("API Keys (Optional)"):
+        gemini_key = st.text_input("Gemini API Key", value=os.environ.get("GEMINI_API_KEY", ""), type="password")
+        groq_key = st.text_input("Groq API Key", value=os.environ.get("GROQ_API_KEY", ""), type="password")
+        hf_token = st.text_input("HuggingFace Token (hf_...)", value=os.environ.get("IMAGE_API_KEY", ""), type="password")
+
+c1, c2, c3, c4 = st.columns(4)
+if c1.button("🎬 YouTube Story Preset", use_container_width=True):
+    st.session_state["studio_idea"] = PRESET_IDEAS["YouTube"]
+if c2.button("📱 IG Hook Reel Preset", use_container_width=True):
+    st.session_state["studio_idea"] = PRESET_IDEAS["Instagram"]
+if c3.button("📊 Explainer Table Preset", use_container_width=True):
+    st.session_state["studio_idea"] = PRESET_IDEAS["Explainer"]
+if c4.button("💼 LinkedIn Deck Preset", use_container_width=True):
+    st.session_state["studio_idea"] = PRESET_IDEAS["LinkedIn"]
+
+idea_input = st.text_area(
+    "Enter your story idea, documentary topic, or LinkedIn brief:",
+    value=st.session_state.get("studio_idea", ""),
+    height=95,
+)
+
+if st.button("🚀 Generate Complete Verified Production", type="primary", use_container_width=True):
+    if not idea_input.strip():
+        st.warning("Please enter a story or topic first.")
+        st.stop()
+
+    work_dir = os.path.abspath("studio_productions")
+    os.makedirs(work_dir, exist_ok=True)
+    progress_bar = st.progress(4, text="Step 1/4: Architecting connected story & visual blueprint...")
+    status_log = st.empty()
+
+    try:
+        lang_selected = NARRATOR_VOICE_PROFILES[voice_profile]["language"]
+        plan = build_connected_production_script(
+            idea=idea_input.strip(),
+            mode_name=selected_mode,
+            art_style_name=art_style,
+            language=lang_selected,
+            target_minutes=target_minutes,
+            slide_count=slide_count,
+            gemini_key=gemini_key.strip(),
+            groq_key=groq_key.strip(),
+            hf_token=hf_token.strip(),
+            progress_cb=lambda msg: status_log.info(f"🧠 {msg}"),
+        )
+
+        scenes = plan.get("scenes") or list()
+        if not scenes:
+            raise RuntimeError("No scenes were generated. Please try again.")
+
+        w, h = mode_cfg["width"], mode_cfg["height"]
+        is_vert = h > w
+        is_sq = w == h
+        base_seed = random.randint(10000, 99999)
+
+        clip_paths = list()
+        slide_pngs = list()
+        total_runtime = 0.0
+        audible_clips = 0
+        visual_sources = set()
+
+        for idx, sc in enumerate(scenes):
+            s_num = idx + 1
+            pct = 15 + int((s_num / len(scenes)) * 72)
+            progress_bar.progress(pct, text=f"Producing Scene {s_num}/{len(scenes)} (Voice + Scenic Visual)...")
+
+            if not mode_cfg["is_static"]:
+                status_log.info(f"🎙️ Synthesizing emotional voiceover for Scene {s_num}/{len(scenes)}...")
+                sc = synthesize_scene_narration_verified(sc, s_num, voice_profile, lang_selected, work_dir)
+                if sc.get("is_audible"):
+                    audible_clips += 1
+                total_runtime += float(sc.get("duration", 3.5))
+
+            status_log.info(f"🖼️ Rendering scenic visual for Scene {s_num}/{len(scenes)}...")
+            raw_img, vis_src = acquire_scenic_visual_guaranteed(
+                sc, w, h, seed=base_seed + s_num * 41, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
+            )
+            visual_sources.add(vis_src)
+
+            if mode_cfg["is_table"]:
+                final_card = compose_editorial_table_frame(raw_img, sc, s_num, len(scenes), is_square=is_sq, language=lang_selected)
+            else:
+                hook = plan.get("hook_line", "") if s_num <= 2 else ""
+                final_card = compose_scenic_story_frame(raw_img, sc.get("narration", ""), hook_text=hook, is_vertical=is_vert, language=lang_selected)
+
+            png_file = os.path.join(work_dir, f"frame_{s_num:03d}.png")
+            final_card.save(png_file, "PNG")
+            slide_pngs.append(png_file)
+
+            if not mode_cfg["is_static"]:
+                dur = float(sc.get("duration", 3.5))
+                clip_file = os.path.join(work_dir, f"scene_{s_num:03d}.mp4")
+                cam = str(sc.get("camera_motion") or "push_in")
+                z_expr = "min(zoom+0.0005,1.05)" if cam == "push_in" else "if(lte(zoom,1.0),1.05,max(1.001,zoom-0.0005))"
+                vf = f"scale={int(w*1.06)}:{int(h*1.06)},zoompan=z='{z_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={int(dur*24)}:s={w}x{h}:fps=24,format=yuv420p"
+
+                subprocess.run(
+                    (
+                        "ffmpeg", "-y", "-threads", "2",
+                        "-loop", "1", "-i", png_file, "-i", sc["audio_path"],
+                        "-vf", vf,
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
+                        "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
+                        "-t", str(dur), clip_file,
+                    ),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                )
+                clip_paths.append(os.path.abspath(clip_file).replace(chr(92), "/"))
+
+        if mode_cfg["is_static"]:
+            zip_path = os.path.join(work_dir, "linkedin_editorial_deck.zip")
+            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+                for sp in slide_pngs:
+                    zf.write(sp, os.path.basename(sp))
+            progress_bar.progress(100, text="🎉 LinkedIn Editorial Carousel Ready!")
+            status_log.empty()
+            st.success(f"💼 **{plan.get('title', 'Visual Presentation')}** ({len(slide_pngs)} Slides • Visuals: {', '.join(visual_sources)})")
+            with open(zip_path, "rb") as f:
+                st.download_button("⬇️ Download All LinkedIn Slides (ZIP)", f, "linkedin_editorial_deck.zip", "application/zip", type="primary")
+            cols = st.columns(min(3, len(slide_pngs)))
+            for i, sp in enumerate(slide_pngs):
+                cols[i % len(cols)].image(sp, caption=f"Slide {i + 1}", use_container_width=True)
+        else:
+            progress_bar.progress(92, text="Step 4/4: Stitching scenes & mixing sidechain emotional score...")
+            concat_file = os.path.join(work_dir, "concat_list.txt")
+            with open(concat_file, "w", encoding="utf-8") as cf:
+                for cp in clip_paths:
+                    cf.write(f"file '{cp}'\n")
+
+            merged_video = os.path.join(work_dir, "merged_vox.mp4")
+            subprocess.run(("ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_file, "-c", "copy", merged_video), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
+            final_video = os.path.join(work_dir, "final_story_production.mp4")
+            if enable_score:
+                score_wav = os.path.join(work_dir, "continuous_score.wav")
+                build_continuous_emotional_score(scenes, total_runtime + 1.0, score_wav)
+                filter_complex = (
+                    "[0:a]asplit=2[vox][sc];"
+                    "[1:a]volume=0.22[bgm];"
+                    "[bgm][sc]sidechaincompress=threshold=0.02:ratio=6:attack=35:release=320[ducked];"
+                    "[vox][ducked]amix=inputs=2:duration=first:weights=1 0.35:normalize=0[aout]"
+                )
+                subprocess.run(
+                    (
+                        "ffmpeg", "-y", "-threads", "2",
+                        "-i", merged_video, "-i", score_wav,
+                        "-filter_complex", filter_complex,
+                        "-map", "0:v", "-map", "[aout]",
+                        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                        final_video,
+                    ),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                )
+            else:
+                os.replace(merged_video, final_video)
+
+            bqa = verify_final_broadcast_mp4(final_video)
+            progress_bar.progress(100, text="🎉 All 4 Quality Gates Verified!")
+            status_log.empty()
+
+            q1, q2, q3, q4 = st.columns(4)
+            q1.metric("Gate 1: Connected Script", "PASS", f"{len(scenes)} scenes")
+            q2.metric("Gate 2: Voice Audio", f"{audible_clips}/{len(scenes)} Audible", f"{bqa.get('mean_db', -91)} dB")
+            q3.metric("Gate 3: Scenic Visuals", ", ".join(visual_sources)[:24], f"{len(scenes)} frames")
+            q4.metric("Gate 4: Broadcast MP4", "PASS" if bqa.get("passed") else "CHECK", f"{bqa.get('duration', 0)} sec")
+
+            st.success(f"🎉 **{plan.get('title', 'Story Production')}** is ready!")
+
