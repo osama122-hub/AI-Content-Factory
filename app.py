@@ -1372,12 +1372,16 @@ st.title("🎬 AI Story & Visual Studio")
 st.caption("Connected Human Storytelling • Verified Emotional Voiceover • 5-Tier Scenic Visuals • Explainer Tables & LinkedIn Designer")
 
 with st.sidebar:
-    st.header("1. Studio Format")
-    selected_mode = st.selectbox("Select Format", tuple(STUDIO_MODES.keys()))
+    st.header("1. Platform & Aspect Ratio")
+    selected_mode = st.selectbox("Select Platform Format", tuple(STUDIO_MODES.keys()))
     mode_cfg = STUDIO_MODES[selected_mode]
-    st.info(mode_cfg["description"])
 
-    st.header("2. Duration & Style")
+    st.header("2. Genre & Retention Architecture")
+    selected_genre = st.selectbox("Select Video Genre", tuple(VIDEO_GENRES.keys()))
+    genre_cfg = VIDEO_GENRES[selected_genre]
+    st.info(genre_cfg["prompt_rules"])
+
+    st.header("3. Duration & Visual Style")
     if mode_cfg["is_static"]:
         slide_count = st.slider("LinkedIn Slides Count", 3, 8, 5)
         target_minutes = 1.0
@@ -1386,7 +1390,12 @@ with st.sidebar:
         target_minutes = st.selectbox("Target Video Length (Minutes)", (0.5, 1.0, 2.0, 5.0, 10.0, 15.0), index=1)
 
     art_style = st.selectbox("Visual Art Direction", tuple(VISUAL_ART_STYLES.keys()))
-    voice_profile = st.selectbox("3. Emotional Narrator Voice", tuple(NARRATOR_VOICE_PROFILES.keys()))
+
+    st.header("4. Voice & Vocal Acting")
+    voice_profile = st.selectbox("Narrator Language & Accent", tuple(NARRATOR_VOICE_PROFILES.keys()))
+    default_arch = next((k for k in VOICE_ARCHETYPES if genre_cfg["archetype"] in k), tuple(VOICE_ARCHETYPES.keys())[0])
+    arch_list = tuple(VOICE_ARCHETYPES.keys())
+    voice_archetype = st.selectbox("Vocal Acting Archetype", arch_list, index=arch_list.index(default_arch))
     enable_score = st.checkbox("Continuous Sidechain Musical Score", value=True, disabled=mode_cfg["is_static"])
 
     with st.expander("API Keys (Optional)"):
@@ -1394,30 +1403,26 @@ with st.sidebar:
         groq_key = st.text_input("Groq API Key", value=os.environ.get("GROQ_API_KEY", ""), type="password")
         hf_token = st.text_input("HuggingFace Token (hf_...)", value=os.environ.get("IMAGE_API_KEY", ""), type="password")
 
-c1, c2, c3, c4 = st.columns(4)
-if c1.button("🎬 YouTube Story Preset", use_container_width=True):
-    st.session_state["studio_idea"] = PRESET_IDEAS["YouTube"]
-if c2.button("📱 IG Hook Reel Preset", use_container_width=True):
-    st.session_state["studio_idea"] = PRESET_IDEAS["Instagram"]
-if c3.button("📊 Explainer Table Preset", use_container_width=True):
-    st.session_state["studio_idea"] = PRESET_IDEAS["Explainer"]
-if c4.button("💼 LinkedIn Deck Preset", use_container_width=True):
-    st.session_state["studio_idea"] = PRESET_IDEAS["LinkedIn"]
+p_cols = st.columns(6)
+preset_keys = ("Explainer", "Story", "Documentary", "Comedy", "Motivational", "Listicle")
+preset_labels = ("📊 Explainer", "📖 Story", "🎞️ Documentary", "😂 Comedy", "🔥 Motivational", "🏆 Listicle")
+for idx_p, (pk, pl) in enumerate(zip(preset_keys, preset_labels)):
+    if p_cols[idx_p].button(pl, use_container_width=True):
+        st.session_state["studio_idea"] = PRESET_IDEAS[pk]
 
 idea_input = st.text_area(
-    "Enter your story idea, documentary topic, or LinkedIn brief:",
+    "Enter your story idea, teaching topic, documentary subject, or LinkedIn brief:",
     value=st.session_state.get("studio_idea", ""),
     height=95,
 )
-
 if st.button("🚀 Generate Complete Verified Production", type="primary", use_container_width=True):
     if not idea_input.strip():
-        st.warning("Please enter a story or topic first.")
+        st.warning("Please enter an idea or click one of the 6 genre presets above.")
         st.stop()
 
     work_dir = os.path.abspath("studio_productions")
     os.makedirs(work_dir, exist_ok=True)
-    progress_bar = st.progress(4, text="Step 1/4: Architecting connected story & visual blueprint...")
+    progress_bar = st.progress(4, text="Step 1/4: Architecting genre-specific blueprint...")
     status_log = st.empty()
 
     try:
@@ -1425,6 +1430,7 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
         plan = build_connected_production_script(
             idea=idea_input.strip(),
             mode_name=selected_mode,
+            genre_name=selected_genre,
             art_style_name=art_style,
             language=lang_selected,
             target_minutes=target_minutes,
@@ -1442,6 +1448,7 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
         w, h = mode_cfg["width"], mode_cfg["height"]
         is_vert = h > w
         is_sq = w == h
+        is_table_mode = plan.get("is_table_layout", False)
         base_seed = random.randint(10000, 99999)
 
         clip_paths = list()
@@ -1449,17 +1456,18 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
         total_runtime = 0.0
         audible_clips = 0
         visual_sources = set()
+
         avatar_file = ""
-        if not mode_cfg["is_table"] and not mode_cfg["is_static"]:
+        if not is_table_mode and not mode_cfg["is_static"] and plan.get("layout_type") != "motivational":
             avatar_file = generate_story_character_avatar(plan, work_dir, gemini_key=gemini_key.strip(), hf_token=hf_token.strip())
 
         for idx, sc in enumerate(scenes):
             s_num = idx + 1
             pct = 15 + int((s_num / len(scenes)) * 72)
-            progress_bar.progress(pct, text=f"Producing Scene {s_num}/{len(scenes)} (Voice + Unique Live Visuals)...")
+            progress_bar.progress(pct, text=f"Producing Scene {s_num}/{len(scenes)} (Vocal Acting + Live Visuals)...")
 
             if not mode_cfg["is_static"]:
-                status_log.info(f"🎙️ Synthesizing emotional voiceover for Scene {s_num}/{len(scenes)}...")
+                status_log.info(f"🎙️ Synthesizing {voice_archetype.split(' (')[0]} for Scene {s_num}/{len(scenes)}...")
                 sc = synthesize_scene_narration_verified(sc, s_num, voice_profile, lang_selected, work_dir)
                 if sc.get("is_audible"):
                     audible_clips += 1
@@ -1472,7 +1480,7 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
             visual_sources.add(vis_src)
 
             png_file = os.path.join(work_dir, f"frame_{s_num:03d}.png")
-            if mode_cfg["is_table"]:
+            if is_table_mode:
                 final_card = compose_editorial_table_frame(raw_img, sc, s_num, len(scenes), is_square=is_sq, language=lang_selected)
                 final_card.save(png_file, "PNG")
                 slide_pngs.append(png_file)
@@ -1503,18 +1511,17 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
                     )
                     clip_paths.append(os.path.abspath(clip_file).replace(chr(92), "/"))
             else:
-                hook = plan.get("hook_line", "") if s_num <= 2 else ""
+                top_badge = str(sc.get("rank_badge") or (plan.get("hook_line", "") if s_num <= 2 else "")).strip()
                 sp_name = sc.get("speaker_label") or plan.get("lead_character_name") or "Story"
                 dur = float(sc.get("duration", 3.5))
                 clip_file = os.path.join(work_dir, f"scene_{s_num:03d}.mp4")
                 env = list(sc.get("rms_envelope") or (0.4, 0.8, 0.5, 0.7))
 
-                # 4 live audio-synced word-reveal stages per scene
                 stage_txts = list()
                 for st_i, w_rat in enumerate((0.28, 0.55, 0.82, 1.00)):
                     amp = float(env[min(len(env) - 1, int(w_rat * (len(env) - 1)))])
                     st_im = compose_scenic_story_frame(
-                        raw_img, sc.get("narration", ""), hook_text=hook, is_vertical=is_vert,
+                        raw_img, sc.get("narration", ""), hook_text=top_badge, is_vertical=is_vert,
                         language=lang_selected, word_ratio=w_rat, voice_amp=amp,
                         speaker_name=sp_name, avatar_path=avatar_file,
                     )
@@ -1558,7 +1565,7 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
             for i, sp in enumerate(slide_pngs):
                 cols[i % len(cols)].image(sp, caption=f"Slide {i + 1}", use_container_width=True)
         else:
-            progress_bar.progress(92, text="Step 4/4: Stitching scenes & mixing sidechain emotional score...")
+            progress_bar.progress(92, text="Step 4/4: Stitching scenes & mastering -14 LUFS sidechain audio...")
             concat_file = os.path.join(work_dir, "concat_list.txt")
             with open(concat_file, "w", encoding="utf-8") as cf:
                 for cp in clip_paths:
@@ -1571,43 +1578,11 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
             if enable_score:
                 score_wav = os.path.join(work_dir, "continuous_score.wav")
                 build_continuous_emotional_score(scenes, total_runtime + 1.0, score_wav)
+                bgm_gain = float(plan.get("bgm_vol", 0.15))
                 filter_complex = (
-                    "[0:a]asplit=2[vox][sc];"
-                    "[1:a]volume=0.22[bgm];"
-                    "[bgm][sc]sidechaincompress=threshold=0.02:ratio=6:attack=35:release=320[ducked];"
-                    "[vox][ducked]amix=inputs=2:duration=first:weights=1 0.35:normalize=0[aout]"
+                    f"[0:a]asplit=2[vox][sc];"
+                    f"[1:a]volume={bgm_gain}[bgm];"
+                    f"[bgm][sc]sidechaincompress=threshold=0.015:ratio=8:attack=25:release=350[ducked];"
+                    f"[vox][ducked]amix=inputs=2:duration=first:weights=1 0.35:normalize=0[aout]"
                 )
                 subprocess.run(
-                    (
-                        "ffmpeg", "-y", "-threads", "2",
-                        "-i", merged_video, "-i", score_wav,
-                        "-filter_complex", filter_complex,
-                        "-map", "0:v", "-map", "[aout]",
-                        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                        final_video,
-                    ),
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=True,
-                )
-            else:
-                os.replace(merged_video, final_video)
-
-            bqa = verify_final_broadcast_mp4(final_video)
-            progress_bar.progress(100, text="🎉 All 4 Quality Gates Verified!")
-            status_log.empty()
-
-            q1, q2, q3, q4 = st.columns(4)
-            q1.metric("Gate 1: Connected Script", "PASS", f"{len(scenes)} scenes")
-            q2.metric("Gate 2: Voice Audio", f"{audible_clips}/{len(scenes)} Audible", f"{bqa.get('mean_db', -91)} dB")
-            q3.metric("Gate 3: Scenic Visuals", ", ".join(visual_sources)[:24], f"{len(scenes)} frames")
-            q4.metric("Gate 4: Broadcast MP4", "PASS" if bqa.get("passed") else "CHECK", f"{bqa.get('duration', 0)} sec")
-
-            st.success(f"🎉 **{plan.get('title', 'Story Production')}** is ready!")
-            st.video(final_video)
-            with open(final_video, "rb") as vf:
-                st.download_button("⬇️ Download Complete MP4", vf, "final_story_production.mp4", "video/mp4", type="primary")
-
-    except Exception as exc:
-        st.error(f"Production paused: {exc}")
-        st.code(traceback.format_exc())
