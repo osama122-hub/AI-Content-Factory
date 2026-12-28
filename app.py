@@ -987,6 +987,10 @@ def build_continuous_emotional_score(scenes: list, total_duration: float, out_wa
         score += np.sin(2 * np.pi * (freq * drift) * t) * sway * (0.22 / len(notes))
         score += np.sin(2 * np.pi * (freq * 0.5) * t) * (0.16 / len(notes))
 
+    if chosen_mood in ("playful", "uplifting"):
+        bounce = 0.82 + 0.18 * np.sin(2 * np.pi * 2.2 * t)
+        score *= bounce
+
     fade_len = min(int(sr * 1.5), len(score) // 4)
     if fade_len > 0:
         env = np.ones_like(score)
@@ -1000,6 +1004,7 @@ def build_continuous_emotional_score(scenes: list, total_duration: float, out_wa
         wf.setsampwidth(2)
         wf.setframerate(sr)
         wf.writeframes(pcm.tobytes())
+
 # ==============================================================================
 # PART 4: 5-TIER SCENIC VISUAL ENGINE, EDITORIAL TABLES & STUDIO UI
 # ==============================================================================
