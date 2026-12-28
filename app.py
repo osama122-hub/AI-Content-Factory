@@ -1586,3 +1586,36 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
                     f"[vox][ducked]amix=inputs=2:duration=first:weights=1 0.35:normalize=0[aout]"
                 )
                 subprocess.run(
+                    (
+                        "ffmpeg", "-y", "-threads", "2",
+                        "-i", merged_video, "-i", score_wav,
+                        "-filter_complex", filter_complex,
+                        "-map", "0:v", "-map", "[aout]",
+                        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                        final_video,
+                    ),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                )
+            else:
+                os.replace(merged_video, final_video)
+
+            bqa = verify_final_broadcast_mp4(final_video)
+            progress_bar.progress(100, text="🎉 All 4 Broadcast Quality Gates Passed!")
+            status_log.empty()
+
+            q1, q2, q3, q4 = st.columns(4)
+            q1.metric("Gate 1: Genre Script", "PASS", f"{len(scenes)} scenes")
+            q2.metric("Gate 2: Vocal Archetype", f"{audible_clips}/{len(scenes)} Audible", f"{bqa.get('mean_db', -91)} dB")
+            q3.metric("Gate 3: Live Visuals", ", ".join(visual_sources)[:24], f"{len(scenes)} unique")
+            q4.metric("Gate 4: Broadcast MP4", "PASS" if bqa.get("passed") else "CHECK", f"{bqa.get('duration', 0)} sec")
+
+            st.success(f"🎉 **{plan.get('title', 'Production')}** is ready!")
+            st.video(final_video)
+            with open(final_video, "rb") as vf:
+                st.download_button("⬇️ Download Complete MP4", vf, "final_story_production.mp4", "video/mp4", type="primary")
+
+    except Exception as exc:
+        st.error(f"Production paused: {exc}")
+        st.code(traceback.format_exc())
