@@ -307,17 +307,19 @@ def build_connected_production_script(
 
     num_batches = max(1, math.ceil(total_items / batch_size))
     blueprint_sys = (
-        f"You are an acclaimed Documentary & Story Director. Design a cohesive {mode_name} in {language}. "
+        f"You are an acclaimed Showrunner & Creative Director. Plan a cohesive {mode_name} in {language}. "
         'Return ONLY valid JSON with keys: '
         '"title" (compelling title), '
-        '"hook_line" (a 6-10 word emotional hook in ' + language + '), '
-        '"world_setting" (consistent environment, era, and mood in English so every scene feels part of one single world), '
-        '"color_atmosphere" (lighting and color mood in English, e.g. "warm amber sunset and misty rain"), '
-        '"beat_outlines" (list of ' + str(num_batches) + ' sequential act/chapter summaries).'
+        '"hook_line" (a 6-10 word curiosity hook in ' + language + '), '
+        '"world_setting" (consistent era, setting, and atmosphere in English), '
+        '"color_atmosphere" (lighting and color palette in English), '
+        '"lead_character_name" (protagonist name for Story mode, or "Instructor" for Explainer/LinkedIn), '
+        '"lead_character_visual" (concise visual portrait description of the character in English, e.g. "warm young clockmaker in vintage waistcoat, expressive eyes"), '
+        '"beat_outlines" (list of ' + str(num_batches) + ' sequential act summaries).'
     )
     blueprint, engine_used = _query_llm_resilient(
         blueprint_sys,
-        f"Create unified narrative blueprint for: {idea}",
+        f"Create unified blueprint for: {idea}",
         gemini_key=gemini_key,
         groq_key=groq_key,
         hf_token=hf_token,
@@ -340,23 +342,23 @@ def build_connected_production_script(
             progress_cb(f"Writing {'Editorial Slides' if is_static else f'Act {b_idx + 1}/{num_batches}'} ({len(all_scenes) + 1}-{len(all_scenes) + items_in_batch})...")
 
         continuity_hint = (
-            f'The previous scene ended with: "{previous_sentence}". Your very first scene MUST flow naturally from that exact thought.'
+            f'The previous scene ended with: "{previous_sentence}". Your first scene MUST directly continue that exact moment.'
             if previous_sentence
-            else "Open with an unforgettable, sensory-rich hook that immediately pulls the viewer into the world."
+            else "Open with a vivid sensory hook that immediately pulls the viewer into the story."
         )
 
         if is_table:
             batch_sys = (
-                f"Write {items_in_batch} structured executive presentation {'slides' if is_static else 'video segments'} in {language} for '{blueprint.get('title', 'Brief')}'. "
-                f"World/Theme: {blueprint.get('world_setting', idea)}. {continuity_hint} "
-                "Every item must visually explain a concrete idea, provide an exact visual scene description in English, and include a crisp comparison/insight table. "
+                f"Write {items_in_batch} structured teaching/explainer {'slides' if is_static else 'video scenes'} in {language} for '{blueprint.get('title', 'Presentation')}'. "
+                f"Theme: {blueprint.get('world_setting', idea)}. {continuity_hint} "
+                "Every scene MUST teach a specific step, provide a unique English illustration prompt ('scene_visual') showing the exact concept/diagram, and include a crisp comparison table. "
                 'Return ONLY valid JSON with key "scenes" containing objects with keys: '
                 '"headline" (bold title, max 6 words in ' + language + '), '
-                '"narration" (natural, conversational 22-30 word spoken explanation in ' + language + '), '
+                '"narration" (clear, engaging 20-28 word teaching explanation in ' + language + '), '
                 '"emotion" (one of: "warm", "inspiring", "joyful", "dramatic", "calm"), '
                 '"music_mood" (one of: "corporate", "uplifting", "emotional", "calm"), '
-                '"scene_visual" (detailed English description of the visual scene/object reflecting this point, NO text inside image), '
-                '"search_keywords" (3 simple English nouns for photo backup, e.g. "server room technology"), '
+                '"scene_visual" (unique English visual diagram/illustration of this exact teaching point, NO text inside image), '
+                '"search_keywords" (3 simple English nouns for photo backup), '
                 '"table_headers" (list of 2 or 3 short column headers in ' + language + '), '
                 '"table_rows" (list of 3 rows, each a list of 2-3 concise cells in ' + language + '), '
                 '"key_takeaway" (1 short bottom takeaway badge in ' + language + ').'
@@ -364,21 +366,21 @@ def build_connected_production_script(
         else:
             batch_sys = (
                 f"Write {items_in_batch} deeply connected story scenes in {language} for '{blueprint.get('title', 'Story')}'. "
-                f"Consistent World Setting: {blueprint.get('world_setting', idea)}. Color/Lighting: {blueprint.get('color_atmosphere', 'cinematic lighting')}. "
+                f"World Setting: {blueprint.get('world_setting', idea)}. Lighting: {blueprint.get('color_atmosphere', 'cinematic lighting')}. "
+                f"Lead Character: {blueprint.get('lead_character_name', 'Storyteller')} ({blueprint.get('lead_character_visual', '')}). "
                 f"{continuity_hint} "
-                "ALGORITHM & HUMAN ACTING RULES: "
-                "1) Every scene MUST directly continue the previous sentence's action and emotion like one seamless movie. "
-                "2) If the scene is emotional, use vulnerable human phrasing, commas, and '...' pauses. If funny/entertaining, use sharp comedic timing, playful wit, and '(laughs)' or '(chuckles)' cues! "
-                "3) Keep the EXACT same 'location_id' (e.g. 'loc_01') across 3-4 consecutive scenes in the same setting so the background environment stays consistent while the story unfolds. "
-                "4) NEVER use bracketed tags like [NARRATOR] or [PAUSE]. "
+                "CRITICAL RULES: "
+                "1) Every single scene MUST have its OWN unique visual action/scenery ('scene_visual') reflecting the exact events happening in that line—never repeat the same visual! "
+                "2) Every scene MUST flow seamlessly from the previous scene like one continuous movie. "
+                "3) Use natural human emotion and punctuation (commas, '...', '!', '(laughs)', '(sighs)'). NEVER use [NARRATOR] or [PAUSE] brackets. "
                 'Return ONLY valid JSON with key "scenes" containing objects with keys: '
-                '"location_id" (string like "loc_01", "loc_02"), '
-                '"narration" (20-30 words of expressive, human spoken storytelling in ' + language + '), '
-                '"emotion" (MUST pick strongest match: "warm", "heartbroken", "laughing", "funny", "inspiring", "tense", "dramatic", "whisper", "calm"), '
+                '"speaker_label" (character name speaking or narrating this line), '
+                '"narration" (20-30 words of emotionally resonant spoken story in ' + language + '), '
+                '"emotion" (one of: "warm", "heartbroken", "laughing", "funny", "inspiring", "tense", "dramatic", "whisper", "calm"), '
                 '"music_mood" (one of: "emotional", "playful", "tense", "uplifting", "calm"), '
                 '"camera_motion" (one of: "push_in", "pull_back", "pan_right", "pan_left"), '
-                '"scene_visual" (vivid English description of the environment, lighting, and symbolic objects reflecting this moment, NO text, NO talking heads), '
-                '"search_keywords" (3 simple English nouns describing the scenery, e.g. "rainy street lantern night").'
+                '"scene_visual" (unique English description of the exact action, scenery, and lighting for THIS scene, NO text), '
+                '"search_keywords" (3 simple English nouns describing this scene).'
             )
 
         batch_data, _ = _query_llm_resilient(
@@ -1181,7 +1183,33 @@ def acquire_scenic_visual_guaranteed(
 
     return _render_procedural_scenic_landscape(width, height, seed, scene.get("music_mood", "emotional")), "Atmospheric Scenic Render"
 
-def compose_scenic_story_frame(bg_img: Image.Image, narration: str, hook_text: str, is_vertical: bool, language: str = "English") -> Image.Image:
+def generate_story_character_avatar(plan: dict, work_dir: str, gemini_key: str = "", hf_token: str = "") -> str:
+    char_name = str(plan.get("lead_character_name") or "Storyteller").strip()
+    char_desc = str(plan.get("lead_character_visual") or "expressive cinematic character portrait, warm lighting").strip()
+    avatar_path = os.path.join(work_dir, "lead_character_avatar.png")
+    if os.path.exists(avatar_path) and os.path.getsize(avatar_path) > 2000:
+        return avatar_path
+    mock_scene = {
+        "style_prompt": "stylized 3D animated character portrait, sharp focus, soft studio backdrop",
+        "scene_visual": f"close-up expressive portrait of {char_name}, {char_desc}, warm cinematic rim light, no text",
+        "search_keywords": "portrait person warm light",
+        "music_mood": "emotional",
+    }
+    img, _ = acquire_scenic_visual_guaranteed(mock_scene, 384, 384, seed=7741, gemini_key=gemini_key, hf_token=hf_token)
+    img.save(avatar_path, "PNG")
+    return avatar_path
+
+def compose_scenic_story_frame(
+    bg_img: Image.Image,
+    narration: str,
+    hook_text: str,
+    is_vertical: bool,
+    language: str = "English",
+    word_ratio: float = 1.0,
+    voice_amp: float = 0.5,
+    speaker_name: str = "",
+    avatar_path: str = "",
+) -> Image.Image:
     canvas = bg_img.convert("RGBA")
     w, h = canvas.size
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -1194,28 +1222,60 @@ def compose_scenic_story_frame(bg_img: Image.Image, narration: str, hook_text: s
         hw = min(w - 60, (hb[2] - hb[0]) + 44)
         hx1 = (w - hw) // 2
         hy1 = 44 if is_vertical else 28
-        draw.rounded_rectangle((hx1, hy1, hx1 + hw, hy1 + 46), radius=12, fill=(10, 15, 28, 205), outline=(251, 191, 36, 220), width=2)
+        draw.rounded_rectangle((hx1, hy1, hx1 + hw, hy1 + 46), radius=12, fill=(10, 15, 28, 215), outline=(251, 191, 36, 235), width=2)
         draw.text((hx1 + 22, hy1 + 11), clean_hook, font=h_font, fill=(255, 255, 255, 255))
 
-    grad_h = int(h * 0.34)
-    for i in range(grad_h):
-        alpha = int(220 * (i / grad_h))
-        y_pos = h - grad_h + i
-        draw.line([(0, y_pos), (w, y_pos)], fill=(8, 12, 22, alpha))
+    # Sleek Live Dialogue HUD Box (Bottom safe-zone aligned for both 16:9 and 9:16)
+    box_mx = int(w * (0.05 if is_vertical else 0.08))
+    box_h = int(h * (0.23 if is_vertical else 0.24))
+    box_y2 = h - int(h * (0.14 if is_vertical else 0.05))
+    box_y1 = box_y2 - box_h
+    box_x1, box_x2 = box_mx, w - box_mx
 
-    cap_font = _load_studio_font(28 if is_vertical else 26, bold=True, language=language)
+    draw.rounded_rectangle((box_x1, box_y1, box_x2, box_y2), radius=22, fill=(10, 15, 28, 226), outline=(56, 189, 248, 235), width=3)
+
+    text_x = box_x1 + 24
+    if avatar_path and os.path.exists(avatar_path):
+        pad = 14
+        base_sz = box_h - pad * 2
+        pulse_sz = int(base_sz * (1.0 + 0.06 * max(0.0, min(1.0, voice_amp))))
+        off = (pulse_sz - base_sz) // 2
+        ax, ay = box_x1 + pad - off, box_y1 + pad - off
+        av_im = Image.open(avatar_path).convert("RGBA").resize((pulse_sz, pulse_sz), Image.Resampling.LANCZOS)
+        mask = Image.new("L", (pulse_sz, pulse_sz), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, pulse_sz, pulse_sz), radius=16, fill=255)
+        overlay.paste(av_im, (ax, ay), mask)
+        draw.rounded_rectangle((ax, ay, ax + pulse_sz, ay + pulse_sz), radius=16, outline=(251, 191, 36, 250), width=3)
+        text_x = box_x1 + pad + base_sz + 22
+
+    # Speaker Badge + Live Audio Bars
+    sp_label = shape_display_typography((speaker_name or "STORY").upper()[:20], language=language)
+    sp_font = _load_studio_font(19 if is_vertical else 20, bold=True, language=language)
+    sb = draw.textbbox((0, 0), sp_label, font=sp_font)
+    sp_w = (sb[2] - sb[0]) + 28
+    draw.rounded_rectangle((text_x, box_y1 - 17, text_x + sp_w, box_y1 + 17), radius=10, fill=(251, 191, 36, 255))
+    draw.text((text_x + 14, box_y1 - 11), sp_label, font=sp_font, fill=(15, 23, 42, 255))
+
+    for b_i in range(4):
+        bh = int(6 + 18 * voice_amp * (0.6 + 0.2 * ((b_i + 1) % 3)))
+        bx = text_x + sp_w + 14 + b_i * 7
+        draw.rounded_rectangle((bx, box_y1 - bh // 2, bx + 4, box_y1 + bh // 2), radius=2, fill=(56, 189, 248, 240))
+
+    # Live Audio-Synced Word Reveal
+    cap_font = _load_studio_font(23 if is_vertical else 24, bold=True if is_vertical else False, language=language)
     raw_clean = sanitize_spoken_prose(narration, language=language)
-    lines = textwrap.wrap(raw_clean, width=28 if is_vertical else 54)[:4]
+    words = raw_clean.split()
+    vis_words = words[: max(1, int(round(len(words) * word_ratio)))] if words else list()
+    avail_px = (box_x2 - 20) - text_x
+    wrap_w = max(20, int(avail_px / (12 if is_vertical else 13)))
+    lines = textwrap.wrap(" ".join(vis_words), width=wrap_w)[:4]
 
-    cur_y = h - int(h * (0.27 if is_vertical else 0.19))
-    step_y = 38 if is_vertical else 36
-    for ln in lines:
+    cur_y = box_y1 + 28
+    step_y = 32 if is_vertical else 35
+    for idx_l, ln in enumerate(lines):
         shaped_ln = shape_display_typography(ln, language=language)
-        lb = draw.textbbox((0, 0), shaped_ln, font=cap_font)
-        lw = lb[2] - lb[0]
-        lx = (w - lw) // 2
-        draw.text((lx + 2, cur_y + 2), shaped_ln, font=cap_font, fill=(0, 0, 0, 230))
-        draw.text((lx, cur_y), shaped_ln, font=cap_font, fill=(248, 250, 252, 255))
+        col = (255, 255, 255, 255) if idx_l == len(lines) - 1 else (203, 213, 225, 245)
+        draw.text((text_x, cur_y), shaped_ln, font=cap_font, fill=col)
         cur_y += step_y
 
     return Image.alpha_composite(canvas, overlay).convert("RGB")
@@ -1369,12 +1429,14 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
         total_runtime = 0.0
         audible_clips = 0
         visual_sources = set()
-        location_visual_cache = {}
+        avatar_file = ""
+        if not mode_cfg["is_table"] and not mode_cfg["is_static"]:
+            avatar_file = generate_story_character_avatar(plan, work_dir, gemini_key=gemini_key.strip(), hf_token=hf_token.strip())
 
         for idx, sc in enumerate(scenes):
             s_num = idx + 1
             pct = 15 + int((s_num / len(scenes)) * 72)
-            progress_bar.progress(pct, text=f"Producing Scene {s_num}/{len(scenes)} (Voice + Scenic Visual)...")
+            progress_bar.progress(pct, text=f"Producing Scene {s_num}/{len(scenes)} (Voice + Unique Live Visuals)...")
 
             if not mode_cfg["is_static"]:
                 status_log.info(f"🎙️ Synthesizing emotional voiceover for Scene {s_num}/{len(scenes)}...")
@@ -1383,49 +1445,76 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
                     audible_clips += 1
                 total_runtime += float(sc.get("duration", 3.5))
 
-            status_log.info(f"🖼️ Rendering scenic visual for Scene {s_num}/{len(scenes)}...")
-            loc_id = str(sc.get("location_id") or f"sc_{s_num}").strip()
-            if loc_id in location_visual_cache and not mode_cfg["is_table"]:
-                raw_img = location_visual_cache[loc_id].copy()
-                if s_num % 2 == 0:
-                    mx, my = int(w * 0.04), int(h * 0.04)
-                    raw_img = raw_img.crop((mx, my, w - mx, h - my)).resize((w, h), Image.Resampling.LANCZOS)
-                vis_src = "Location-Locked Continuity"
-            else:
-                raw_img, vis_src = acquire_scenic_visual_guaranteed(
-                    sc, w, h, seed=base_seed + s_num * 41, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
-                )
-                location_visual_cache[loc_id] = raw_img.copy()
+            status_log.info(f"🖼️ Generating unique scene visual for Scene {s_num}/{len(scenes)}...")
+            raw_img, vis_src = acquire_scenic_visual_guaranteed(
+                sc, w, h, seed=base_seed + s_num * 97, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
+            )
             visual_sources.add(vis_src)
 
+            png_file = os.path.join(work_dir, f"frame_{s_num:03d}.png")
             if mode_cfg["is_table"]:
                 final_card = compose_editorial_table_frame(raw_img, sc, s_num, len(scenes), is_square=is_sq, language=lang_selected)
+                final_card.save(png_file, "PNG")
+                slide_pngs.append(png_file)
+
+                if not mode_cfg["is_static"]:
+                    dur = float(sc.get("duration", 3.5))
+                    clip_file = os.path.join(work_dir, f"scene_{s_num:03d}.mp4")
+                    all_rows = list(sc.get("table_rows") or (("Point", "Detail"),))[:3]
+                    stage_txts = list()
+                    for r_step in range(1, len(all_rows) + 1):
+                        sc_step = dict(sc)
+                        sc_step["table_rows"] = all_rows[:r_step]
+                        st_card = compose_editorial_table_frame(raw_img, sc_step, s_num, len(scenes), is_square=is_sq, language=lang_selected)
+                        st_png = os.path.join(work_dir, f"frame_{s_num:03d}_r{r_step}.png")
+                        st_card.save(st_png, "PNG")
+                        stage_txts.append((st_png, max(0.4, dur / len(all_rows))))
+
+                    seq_file = os.path.join(work_dir, f"seq_{s_num:03d}.txt")
+                    with open(seq_file, "w", encoding="utf-8") as sf:
+                        for sp_p, sp_d in stage_txts:
+                            sf.write(f"file '{os.path.abspath(sp_p).replace(chr(92), '/')}'\n")
+                            sf.write(f"duration {sp_d:.3f}\n")
+                        sf.write(f"file '{os.path.abspath(stage_txts[-1][0]).replace(chr(92), '/')}'\n")
+
+                    subprocess.run(
+                        ("ffmpeg", "-y", "-threads", "2", "-f", "concat", "-safe", "0", "-i", seq_file, "-i", sc["audio_path"], "-vf", "fps=24,format=yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", "-t", str(dur), clip_file),
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+                    )
+                    clip_paths.append(os.path.abspath(clip_file).replace(chr(92), "/"))
             else:
                 hook = plan.get("hook_line", "") if s_num <= 2 else ""
-                final_card = compose_scenic_story_frame(raw_img, sc.get("narration", ""), hook_text=hook, is_vertical=is_vert, language=lang_selected)
-
-            png_file = os.path.join(work_dir, f"frame_{s_num:03d}.png")
-            final_card.save(png_file, "PNG")
-            slide_pngs.append(png_file)
-            if not mode_cfg["is_static"]:
+                sp_name = sc.get("speaker_label") or plan.get("lead_character_name") or "Story"
                 dur = float(sc.get("duration", 3.5))
                 clip_file = os.path.join(work_dir, f"scene_{s_num:03d}.mp4")
-                cam = str(sc.get("camera_motion") or "push_in")
-                z_expr = "min(zoom+0.0005,1.05)" if cam == "push_in" else "if(lte(zoom,1.0),1.05,max(1.001,zoom-0.0005))"
-                vf = f"scale={int(w*1.06)}:{int(h*1.06)},zoompan=z='{z_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={int(dur*24)}:s={w}x{h}:fps=24,format=yuv420p"
+                env = list(sc.get("rms_envelope") or (0.4, 0.8, 0.5, 0.7))
+
+                # 4 live audio-synced word-reveal stages per scene
+                stage_txts = list()
+                for st_i, w_rat in enumerate((0.28, 0.55, 0.82, 1.00)):
+                    amp = float(env[min(len(env) - 1, int(w_rat * (len(env) - 1)))])
+                    st_im = compose_scenic_story_frame(
+                        raw_img, sc.get("narration", ""), hook_text=hook, is_vertical=is_vert,
+                        language=lang_selected, word_ratio=w_rat, voice_amp=amp,
+                        speaker_name=sp_name, avatar_path=avatar_file,
+                    )
+                    st_png = os.path.join(work_dir, f"frame_{s_num:03d}_s{st_i}.png")
+                    st_im.save(st_png, "PNG")
+                    stage_txts.append((st_png, max(0.3, dur * 0.25)))
+                    if st_i == 3:
+                        st_im.save(png_file, "PNG")
+                        slide_pngs.append(png_file)
+
+                seq_file = os.path.join(work_dir, f"seq_{s_num:03d}.txt")
+                with open(seq_file, "w", encoding="utf-8") as sf:
+                    for sp_p, sp_d in stage_txts:
+                        sf.write(f"file '{os.path.abspath(sp_p).replace(chr(92), '/')}'\n")
+                        sf.write(f"duration {sp_d:.3f}\n")
+                    sf.write(f"file '{os.path.abspath(stage_txts[-1][0]).replace(chr(92), '/')}'\n")
 
                 subprocess.run(
-                    (
-                        "ffmpeg", "-y", "-threads", "2",
-                        "-loop", "1", "-i", png_file, "-i", sc["audio_path"],
-                        "-vf", vf,
-                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
-                        "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
-                        "-t", str(dur), clip_file,
-                    ),
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=True,
+                    ("ffmpeg", "-y", "-threads", "2", "-f", "concat", "-safe", "0", "-i", seq_file, "-i", sc["audio_path"], "-vf", "fps=24,format=yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", "-t", str(dur), clip_file),
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
                 )
                 clip_paths.append(os.path.abspath(clip_file).replace(chr(92), "/"))
 
