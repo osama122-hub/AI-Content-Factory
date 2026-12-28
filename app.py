@@ -1641,8 +1641,7 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
                 sc_obj["_clip"] = os.path.abspath(clip_file).replace(chr(92), "/")
             return sc_obj
 
-        # Real-Time Parallel Generation (4x Speed) + Live Preview Feed
-           import gc
+        import gc
         live_feed_box = st.container()
         completed_map = {}
         with ThreadPoolExecutor(max_workers=2) as pool:
