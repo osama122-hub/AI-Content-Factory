@@ -378,6 +378,11 @@ def compose_dynamic_story_frame(
     cur_y = box_y1 + 34
     step_y = 42 if is_vertical else 44
     for idx_l, ln in enumerate(lines):
+        col = (255, 255, 255, 255) if idx_l == len(lines) - 1 else (203, 213, 225, 245)
+        draw.text((text_x, cur_y), ln, font=cap_font, fill=col)
+        cur_y += step_y
+
+    return Image.alpha_composite(canvas, overlay).convert("RGB")
 
 def compose_editorial_infographic_frame(
     bg_img: Image.Image,
@@ -587,3 +592,34 @@ def master_full_production(
             if os.path.exists(pdf_path):
                 zf.write(pdf_path, "carousel_slides.pdf")
         return zip_path
+
+    clip_paths = [s["_clip"] for s in ordered_scenes if "_clip" in s]
+    concat_file = os.path.join(work_dir, "concat_master.txt")
+    with open(concat_file, "w", encoding="utf-8") as cf:
+        for cp in clip_paths:
+            cf.write(f"file '{cp}'\n")
+
+    merged_mp4 = os.path.join(work_dir, "merged_vox.mp4")
+    subprocess.run(("ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_file, "-c", "copy", merged_mp4), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
+    final_mp4 = os.path.join(work_dir, "final_master_production.mp4")
+    if enable_score:
+        total_dur = sum(float(s.get("duration", 3.5)) for s in ordered_scenes)
+        score_wav = os.path.join(work_dir, "multi_act_score.wav")
+        build_multi_act_score(ordered_scenes, total_dur + 1.0, score_wav)
+        bgm_gain = float(plan.get("bgm_vol", 0.14))
+        fc = (
+            f"[0:a]asplit=2[vox][sc];"
+            f"[1:a]volume={bgm_gain}[bgm];"
+            f"[bgm][sc]sidechaincompress=threshold=0.015:ratio=8:attack=25:release=350[ducked];"
+            f"[vox][ducked]amix=inputs=2:duration=first:weights=1 0.35:normalize=0[aout]"
+        )
+        subprocess.run(
+            ("ffmpeg", "-y", "-threads", "2", "-i", merged_mp4, "-i", score_wav, "-filter_complex", fc, "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", final_mp4),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+    else:
+        os.replace(merged_mp4, final_mp4)
+    return final_mp4
