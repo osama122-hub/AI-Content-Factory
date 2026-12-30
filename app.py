@@ -1253,33 +1253,52 @@ def acquire_scenic_visual_guaranteed(
 ) -> tuple:
     style_prefix = scene.get("style_prompt") or "cinematic film still"
     raw_visual = scene.get("scene_visual") or "atmospheric landscape"
-    full_prompt = f"{style_prefix}, {raw_visual}, no text, no watermark"
+    full_prompt = f"{style_prefix}, {raw_visual}, rich lighting, zero text, no letters, no watermark"
 
+    # Tier 1: Google Nano Banana 2 & Nano Banana (Free via Google AI Studio API Key)
+    if gemini_key:
+        ratio_str = "9:16" if height > width and (height / width) > 1.5 else ("4:5" if height > width else "16:9")
+        try:
+            g_client = genai.Client(api_key=gemini_key)
+            for nb_model, label in (
+                ("gemini-3.1-flash-image-preview", "Nano Banana 2"),
+                ("gemini-2.5-flash-image", "Nano Banana"),
+            ):
+                try:
+                    resp = g_client.models.generate_content(
+                        model=nb_model,
+                        contents=full_prompt[:380],
+                        config=types.GenerateContentConfig(
+                            response_modalities=["IMAGE"],
+                            image_config=types.ImageConfig(aspect_ratio=ratio_str),
+                        ),
+                    )
+                    for cand in (getattr(resp, "candidates", None) or ()):
+                        for part in (getattr(getattr(cand, "content", None), "parts", None) or ()):
+                            if getattr(part, "inline_data", None) and part.inline_data.data:
+                                pil_img = Image.open(io.BytesIO(part.inline_data.data)).convert("RGB")
+                                return pil_img.resize((width, height), Image.Resampling.LANCZOS), label
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
+    # Tier 2: Free HuggingFace FLUX.1-schnell (if hf_... token provided)
     if hf_token and hf_token.startswith("hf_"):
         try:
-            client = InferenceClient(token=hf_token, timeout=8)
-            img = client.text_to_image(prompt=full_prompt[:360], model="black-forest-labs/FLUX.1-schnell", width=min(width, 1024), height=min(height, 1024))
+            client = InferenceClient(token=hf_token, timeout=10)
+            img = client.text_to_image(
+                prompt=full_prompt[:360],
+                model="black-forest-labs/FLUX.1-schnell",
+                width=min(width, 1024),
+                height=min(height, 1024),
+            )
             if img is not None:
                 return img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS), "HuggingFace FLUX"
         except Exception:
             pass
 
-    if gemini_key:
-        try:
-            g_client = genai.Client(api_key=gemini_key)
-            resp = g_client.models.generate_content(
-                model="gemini-2.5-flash-image",
-                contents=f"Scenic illustration, zero text: {full_prompt[:320]}",
-                config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
-            )
-            for cand in (getattr(resp, "candidates", None) or ()):
-                for part in (getattr(getattr(cand, "content", None), "parts", None) or ()):
-                    if getattr(part, "inline_data", None) and part.inline_data.data:
-                        pil_img = Image.open(io.BytesIO(part.inline_data.data)).convert("RGB")
-                        return pil_img.resize((width, height), Image.Resampling.LANCZOS), "Gemini Image"
-        except Exception:
-            pass
-
+    # Tier 3: Instant Local Procedural Art Engine (Zero-Latency Guaranteed Fallback)
     return generate_instant_story_visual(scene, width, height, seed), "Instant Scenic Engine"
 
 def _render_procedural_scenic_landscape(width: int, height: int, seed: int, mood: str) -> Image.Image:
