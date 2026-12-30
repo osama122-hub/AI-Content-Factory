@@ -399,3 +399,99 @@ def render_scene_video_clip(
         (
             "ffmpeg", "-y", "-threads", "2",
             "-f", "concat", "-safe", "0", "-i", seq_file,
+            "-i", scene["audio_path"],
+            "-vf", f"scale={width}:{height},fps=24,format=yuv420p",
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-crf", "24",
+            "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
+            "-t", str(dur), clip_file,
+        ),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=True,
+    )
+    gc.collect()
+    return png_file, os.path.abspath(clip_file).replace(chr(92), "/")
+
+def build_multi_act_score(scenes: list, total_duration: float, out_wav: str):
+    sr = 22050
+    dur = max(3.0, total_duration)
+    t = np.linspace(0, dur, int(sr * dur), endpoint=False, dtype=np.float32)
+    score = np.zeros_like(t)
+
+    act_len_sec = 120.0
+    num_acts = max(1, int(np.ceil(dur / act_len_sec)))
+    for act_i in range(num_acts):
+        s_idx = int(act_i * act_len_sec * sr)
+        e_idx = min(len(t), int((act_i + 1) * act_len_sec * sr))
+        if e_idx <= s_idx:
+            continue
+        sc_sample = scenes[min(len(scenes) - 1, int((act_i / num_acts) * len(scenes)))]
+        mood = str(sc_sample.get("music_mood") or "emotional").lower()
+        notes = SCORE_PROGRESSIONS.get(mood, SCORE_PROGRESSIONS["emotional"])
+        t_seg = t[s_idx:e_idx]
+        seg_wave = np.zeros_like(t_seg)
+        for idx_n, freq in enumerate(notes):
+            sway = 0.72 + 0.28 * np.sin(2 * np.pi * (0.14 + idx_n * 0.04) * t_seg)
+            seg_wave += np.sin(2 * np.pi * freq * t_seg) * sway * (0.22 / len(notes))
+            seg_wave += np.sin(2 * np.pi * (freq * 0.5) * t_seg) * (0.16 / len(notes))
+        score[s_idx:e_idx] = seg_wave
+
+    pcm = np.clip(score * 32767.0, -32767, 32767).astype(np.int16)
+    with wave.open(out_wav, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+def master_full_production(
+    ordered_scenes: list,
+    mode_cfg: dict,
+    plan: dict,
+    enable_score: bool,
+    work_dir: str,
+) -> str:
+    if mode_cfg["is_static"]:
+        slide_pngs = [s["_png"] for s in ordered_scenes if "_png" in s]
+        zip_path = os.path.join(work_dir, "carousel_editorial_deck.zip")
+        pdf_path = os.path.join(work_dir, "carousel_slides.pdf")
+        pil_slides = [Image.open(sp).convert("RGB") for sp in slide_pngs if os.path.exists(sp)]
+        if pil_slides:
+            pil_slides[0].save(pdf_path, "PDF", resolution=150.0, save_all=True, append_images=pil_slides[1:])
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for sp in slide_pngs:
+                zf.write(sp, os.path.basename(sp))
+            if os.path.exists(pdf_path):
+                zf.write(pdf_path, "carousel_slides.pdf")
+        return zip_path
+
+    clip_paths = [s["_clip"] for s in ordered_scenes if "_clip" in s]
+    concat_file = os.path.join(work_dir, "concat_master.txt")
+    with open(concat_file, "w", encoding="utf-8") as cf:
+        for cp in clip_paths:
+            cf.write(f"file '{cp}'\n")
+
+    merged_mp4 = os.path.join(work_dir, "merged_vox.mp4")
+    subprocess.run(("ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_file, "-c", "copy", merged_mp4), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
+    total_dur = max(2.0, sum(float(s.get("duration", 3.5)) for s in ordered_scenes))
+    final_mp4 = os.path.join(work_dir, "final_master_production.mp4")
+
+    if enable_score:
+        score_wav = os.path.join(work_dir, "multi_act_score.wav")
+        build_multi_act_score(ordered_scenes, total_dur + 1.0, score_wav)
+        bgm_gain = float(plan.get("bgm_vol", 0.14))
+        fc = (
+            f"[0:a]asplit=2[vox][sc];"
+            f"[1:a]volume={bgm_gain}[bgm];"
+            f"[bgm][sc]sidechaincompress=threshold=0.015:ratio=8:attack=25:release=350[ducked];"
+            f"[vox][ducked]amix=inputs=2:duration=first:weights=1 0.35:normalize=0[aout]"
+        )
+        subprocess.run(
+            ("ffmpeg", "-y", "-threads", "2", "-i", merged_mp4, "-i", score_wav, "-filter_complex", fc, "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", final_mp4),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+    else:
+        os.replace(merged_mp4, final_mp4)
+    return final_mp4
