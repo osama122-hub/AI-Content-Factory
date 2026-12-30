@@ -31,10 +31,78 @@ import streamlit as st
 # ==============================================================================
 
 STUDIO_MODES = {
-    "🎬 YouTube Long-Form (16:9 Cinema + Re-Hooks)": {"aspect_ratio": "16:9", "width": 1280, "height": 720, "is_static": False},
-    "📱 Instagram Reel / Short (9:16 Safe-Zone + Fast Hook)": {"aspect_ratio": "9:16", "width": 720, "height": 1280, "is_static": False},
-    "💼 LinkedIn 4:5 Video Post (1080x1350 Feed-Dominant)": {"aspect_ratio": "4:5", "width": 1080, "height": 1350, "is_static": False},
-    "🖼️ LinkedIn 4:5 Carousel Deck (1080x1350 PDF + PNGs)": {"aspect_ratio": "4:5", "width": 1080, "height": 1350, "is_static": True},
+    "🎬 YouTube Long-Form Stories (16:9 • 1920x1080 • 8–15 Min)": {
+        "aspect_ratio": "16:9",
+        "width": 1920,
+        "height": 1080,
+        "is_static": False,
+        "sec_per_scene": 14.0,
+        "default_minutes": 10.0,
+        "ken_burns_zoom": 1.045,
+        "algo_signal": "Average View Duration (AVD) & Session Watch Time",
+        "hook_rule": (
+            "Open directly in the middle of an unresolved mystery or dilemma (in media res). "
+            "Write rich 32-42 word scenes (~14 sec each) and shift emotional/ambient mood every 8-10 scenes (2-3 min) to reset viewer attention."
+        ),
+    },
+    "📱 Instagram Reels & YT Shorts (9:16 • 1080x1920 • 45–75 Sec)": {
+        "aspect_ratio": "9:16",
+        "width": 1080,
+        "height": 1920,
+        "is_static": False,
+        "sec_per_scene": 3.2,
+        "default_minutes": 1.0,
+        "ken_burns_zoom": 1.08,
+        "algo_signal": "3-Second Hold Rate & Seamless Rewatch Loop",
+        "hook_rule": (
+            "Frame 1 MUST open with a provocative, high-contrast curiosity line that hooks within 3 seconds. "
+            "Keep lines fast and punchy (9-13 words, ~3 sec per cut). "
+            "CRITICAL LOOP RULE: The final scene's last words MUST grammatically and emotionally feed straight back into Scene 1's opening sentence!"
+        ),
+    },
+    "🚀 Brand Story Video — Widescreen (16:9 • 1920x1080 • 60–90 Sec)": {
+        "aspect_ratio": "16:9",
+        "width": 1920,
+        "height": 1080,
+        "is_static": False,
+        "sec_per_scene": 5.0,
+        "default_minutes": 1.25,
+        "ken_burns_zoom": 1.05,
+        "algo_signal": "Click-Through, Share & Save Rate",
+        "hook_rule": (
+            "Tell a relatable customer 'Before vs. After' struggle as a gripping mini-story—NEVER a boring feature list. "
+            "First half of scenes: dark, chaotic, frustrating problem state ('music_mood': 'tense'). "
+            "Second half of scenes: bright, clean, empowering solution breakthrough ('music_mood': 'uplifting')."
+        ),
+    },
+    "📲 Brand Story Video — Vertical Social (9:16 • 1080x1920 • 60–90 Sec)": {
+        "aspect_ratio": "9:16",
+        "width": 1080,
+        "height": 1920,
+        "is_static": False,
+        "sec_per_scene": 5.0,
+        "default_minutes": 1.25,
+        "ken_burns_zoom": 1.06,
+        "algo_signal": "Social Share, Save & Profile Click-Through",
+        "hook_rule": (
+            "Tell a relatable customer 'Before vs. After' struggle as a gripping vertical mini-story—NEVER a feature list. "
+            "First half: dark, chaotic problem atmosphere ('tense'). Second half: bright, clean solution transformation ('uplifting')."
+        ),
+    },
+    "🖼️ Instagram & LinkedIn Carousel (4:5 • 1080x1350 • 5–8 Slides)": {
+        "aspect_ratio": "4:5",
+        "width": 1080,
+        "height": 1350,
+        "is_static": True,
+        "sec_per_scene": 4.0,
+        "default_minutes": 1.0,
+        "ken_burns_zoom": 1.0,
+        "algo_signal": "Swipe Dwell Time & Bookmarks/Saves",
+        "hook_rule": (
+            "Slide 1 MUST act as a blockbuster movie poster with a bold curiosity headline. "
+            "Every single slide (except the final slide) MUST end with a visual/narrative swipe cliffhanger ('swipe_cue') that forces the reader to swipe next!"
+        ),
+    },
 }
 
 VIDEO_GENRES = {
@@ -355,12 +423,13 @@ def build_connected_production_script(
     is_table_layout = layout_type in ("table", "listicle")
     style_desc = VISUAL_ART_STYLES.get(art_style_name, art_style_name)
 
+    sec_per_beat = float(cfg.get("sec_per_scene", 5.0))
     if is_static:
-        total_items = max(3, min(10, int(slide_count)))
+        total_items = max(5, min(8, int(slide_count)))
         batch_size = total_items
     else:
-        total_items = max(4, min(120, int(round(target_minutes * 7))))
-        batch_size = 8
+        total_items = max(6, min(120, int(round((target_minutes * 60.0) / sec_per_beat))))
+        batch_size = 10
 
     if progress_cb:
         progress_cb(f"Architecting {genre_name} blueprint ({total_items} {'slides' if is_static else 'scenes'})...")
@@ -408,23 +477,25 @@ def build_connected_production_script(
         )
 
         batch_sys = (
-            f"Write {items_in_batch} connected scenes in {language} for '{blueprint.get('title', 'Production')}' in genre '{genre_name}'. "
-            f"Genre Architecture Rules: {g_cfg['prompt_rules']} "
-            f"Consistent World & Color Lock: {blueprint.get('world_setting', idea)} | {blueprint.get('color_atmosphere', 'cinematic lighting')}. "
+            f"Write {items_in_batch} connected beats in {language} for '{blueprint.get('title', 'Production')}' ({mode_name} | {genre_name}). "
+            f"PLATFORM ALGORITHM MANDATE: {cfg['hook_rule']} "
+            f"Genre Rules: {g_cfg['prompt_rules']} "
+            f"World & Color Lock: {blueprint.get('world_setting', idea)} | {blueprint.get('color_atmosphere', 'cinematic lighting')}. "
             f"{continuity_hint} "
-            "CRITICAL: Every scene MUST have its own unique 'scene_visual' matching the exact nouns spoken in 'narration'. Never use [NARRATOR] or [PAUSE] brackets. "
             'Return ONLY valid JSON with key "scenes" containing objects with keys: '
-            '"rank_badge" (e.g. "#5 • TOPIC" for listicles, "STEP 01" for explainers, or location/date tag for documentaries, else ""), '
-            '"headline" (bold 2-5 word header in ' + language + '), '
-            '"speaker_label" (speaker/host name), '
-            '"narration" (18-28 words of genre-authentic spoken prose in ' + language + '), '
+            '"rank_badge" (e.g. "POSTER HOOK" on Slide 1, step/chapter tag, or source date), '
+            '"headline" (bold 2-5 word poster/section title in ' + language + '), '
+            '"speaker_label" (narrator/host name), '
+            '"narration" (spoken prose matched to ' + str(sec_per_beat) + 's pacing in ' + language + ', NO brackets), '
+            '"swipe_cue" (for Carousels: 3-5 word cliffhanger forcing a swipe, e.g. "Wait until Slide 4 →", else ""), '
             '"emotion" (one of: "warm", "heartbroken", "laughing", "funny", "inspiring", "tense", "dramatic", "whisper", "calm"), '
+            '"music_mood" (one of: "emotional", "playful", "tense", "uplifting", "corporate", "calm"), '
             '"camera_motion" (one of: "push_in", "pull_back", "pan_right", "pan_left"), '
-            '"scene_visual" (unique English visual prompt reflecting THIS exact scene, zero text inside image), '
-            '"search_keywords" (3 simple English nouns for photo backup), '
+            '"scene_visual" (unique English visual prompt reflecting THIS beat—dark/chaotic for problem beats, bright/clean for solution beats, zero text), '
+            '"search_keywords" (3 simple English nouns), '
             '"table_headers" (list of 2-3 short headers in ' + language + '), '
             '"table_rows" (list of 3 rows of 2-3 short cells in ' + language + '), '
-            '"key_takeaway" (1 crisp bottom takeaway in ' + language + ').'
+            '"key_takeaway" (1 crisp takeaway in ' + language + ').'
         )
 
         batch_data, _ = _query_llm_resilient(
@@ -1461,10 +1532,13 @@ def compose_editorial_table_frame(bg_img: Image.Image, scene: dict, idx: int, to
             shaped_cell = "\n".join(shape_display_typography(part_ln, language) for part_ln in wrapped.splitlines())
             draw.text((tx1 + c_i * cw + 14, ry + 13), shaped_cell, font=f_td, fill=t_fill)
 
+    # <-- PASTE HERE (replaces the old takeaway footer block) -->
+    swipe_cue = str(scene.get("swipe_cue") or "").strip()
     takeaway = str(scene.get("key_takeaway") or "").strip()
-    if takeaway:
-        draw.rectangle((0, h - 56, w, h), fill=hdr_color)
-        draw.text((40, h - 39), f"TAKEAWAY: {shape_display_typography(takeaway[:75], language)}", font=_load_studio_font(18, bold=True, language=language), fill=(110, 231, 183))
+    footer_msg = f"{swipe_cue}   |   {takeaway}" if (swipe_cue and takeaway) else (swipe_cue or takeaway)
+    if footer_msg:
+        draw.rectangle((0, h - 62, w, h), fill=hdr_color)
+        draw.text((40, h - 43), shape_display_typography(footer_msg[:72], language), font=_load_studio_font(19, bold=True, language=language), fill=(251, 191, 36))
 
     return canvas
 
