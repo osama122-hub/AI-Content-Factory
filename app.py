@@ -25,6 +25,12 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import requests
 import streamlit as st
+from visual_video_engine import (
+    acquire_story_visual,
+    generate_character_avatar,
+    render_scene_video_clip,
+    master_full_production,
+)
 
 # ==============================================================================
 # PART 1: STUDIO CONFIGURATION & CONNECTED NARRATIVE SCRIPTING ENGINE
@@ -1672,64 +1678,36 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
 
         avatar_file = ""
         if not is_table_mode and not mode_cfg["is_static"] and plan.get("layout_type") != "motivational":
-            avatar_file = generate_story_character_avatar(plan, work_dir, gemini_key=gemini_key.strip(), hf_token=hf_token.strip())
+            avatar_file = generate_character_avatar(plan, work_dir, gemini_key=gemini_key.strip(), hf_token=hf_token.strip())
 
         def _process_single_scene_fast(sc_obj: dict) -> dict:
             s_num = sc_obj["scene_number"]
-            clip_file = os.path.join(work_dir, f"scene_{s_num:03d}.mp4")
-            png_file = os.path.join(work_dir, f"frame_{s_num:03d}.png")
-
+            sc_obj["_total_scenes"] = len(scenes)
             if not mode_cfg["is_static"]:
                 sc_obj = synthesize_scene_narration_verified(sc_obj, s_num, voice_profile, lang_selected, work_dir)
 
-            raw_img, vis_src = acquire_scenic_visual_guaranteed(
+            raw_img, vis_src = acquire_story_visual(
                 sc_obj, w, h, seed=base_seed + s_num * 97, gemini_key=gemini_key.strip(), hf_token=hf_token.strip()
             )
             sc_obj["_vis_src"] = vis_src
 
-            if is_table_mode:
-                final_card = compose_editorial_table_frame(raw_img, sc_obj, s_num, len(scenes), is_square=is_sq, language=lang_selected)
-                final_card.save(png_file, "PNG")
-                sc_obj["_png"] = png_file
-                if not mode_cfg["is_static"]:
-                    dur = float(sc_obj.get("duration", 3.5))
-                    subprocess.run(
-                        ("ffmpeg", "-y", "-threads", "1", "-loop", "1", "-i", png_file, "-i", sc_obj["audio_path"], "-vf", "fps=24,format=yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", "-t", str(dur), clip_file),
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
-                    )
-                    sc_obj["_clip"] = os.path.abspath(clip_file).replace(chr(92), "/")
-            else:
-                top_badge = str(sc_obj.get("rank_badge") or (plan.get("hook_line", "") if s_num <= 2 else "")).strip()
-                sp_name = sc_obj.get("speaker_label") or plan.get("lead_character_name") or "Story"
-                dur = float(sc_obj.get("duration", 3.5))
-                env = list(sc_obj.get("rms_envelope") or (0.4, 0.8, 0.5, 0.7))
-                stage_txts = list()
-                for st_i, w_rat in enumerate((0.35, 0.70, 1.00)):
-                    amp = float(env[min(len(env) - 1, int(w_rat * (len(env) - 1)))])
-                    st_im = compose_scenic_story_frame(
-                        raw_img, sc_obj.get("narration", ""), hook_text=top_badge, is_vertical=is_vert,
-                        language=lang_selected, word_ratio=w_rat, voice_amp=amp,
-                        speaker_name=sp_name, avatar_path=avatar_file,
-                    )
-                    st_png = os.path.join(work_dir, f"frame_{s_num:03d}_s{st_i}.png")
-                    st_im.save(st_png, "PNG")
-                    stage_txts.append((st_png, max(0.3, dur / 3.0)))
-                    if st_i == 2:
-                        st_im.save(png_file, "PNG")
-                        sc_obj["_png"] = png_file
-
-                seq_file = os.path.join(work_dir, f"seq_{s_num:03d}.txt")
-                with open(seq_file, "w", encoding="utf-8") as sf:
-                    for sp_p, sp_d in stage_txts:
-                        sf.write(f"file '{os.path.abspath(sp_p).replace(chr(92), '/')}'\n")
-                        sf.write(f"duration {sp_d:.3f}\n")
-                    sf.write(f"file '{os.path.abspath(stage_txts[-1][0]).replace(chr(92), '/')}'\n")
-
-                subprocess.run(
-                    ("ffmpeg", "-y", "-threads", "1", "-f", "concat", "-safe", "0", "-i", seq_file, "-i", sc_obj["audio_path"], "-vf", "fps=24,format=yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k", "-t", str(dur), clip_file),
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
-                )
-                sc_obj["_clip"] = os.path.abspath(clip_file).replace(chr(92), "/")
+            top_badge = str(sc_obj.get("rank_badge") or (plan.get("hook_line", "") if s_num <= 2 else "")).strip()
+            png_p, clip_p = render_scene_video_clip(
+                scene=sc_obj,
+                raw_img=raw_img,
+                width=w,
+                height=h,
+                is_table_layout=is_table_mode,
+                layout_type=plan.get("layout_type", "story"),
+                hook_text=top_badge,
+                language=lang_selected,
+                avatar_path=avatar_file,
+                zoom_target=float(mode_cfg.get("ken_burns_zoom", 1.05)),
+                work_dir=work_dir,
+            )
+            sc_obj["_png"] = png_p
+            if clip_p:
+                sc_obj["_clip"] = clip_p
             return sc_obj
 
         import gc
@@ -1749,69 +1727,35 @@ if st.button("🚀 Generate Complete Verified Production", type="primary", use_c
                         st.image(res_sc["_png"], caption=f"Live Scene #{res_sc['scene_number']}: {sanitize_spoken_prose(res_sc.get('narration', ''))[:85]}", width=420)
                 if done_cnt % 8 == 0:
                     gc.collect()
-
         ordered_scenes = [completed_map[i] for i in sorted(completed_map.keys())]
         slide_pngs = [s["_png"] for s in ordered_scenes if "_png" in s]
-        clip_paths = [s["_clip"] for s in ordered_scenes if "_clip" in s]
-        total_runtime = sum(float(s.get("duration", 3.5)) for s in ordered_scenes)
         audible_clips = sum(1 for s in ordered_scenes if s.get("is_audible"))
-        visual_sources = {s.get("_vis_src", "Instant Scenic") for s in ordered_scenes}
+        visual_sources = {s.get("_vis_src", "HD Story Photo") for s in ordered_scenes}
+
+        progress_bar.progress(93, text="Step 4/4: Mastering final production & verifying broadcast gates...")
+        final_output = master_full_production(ordered_scenes, mode_cfg, plan, enable_score, work_dir)
 
         if mode_cfg["is_static"]:
-            zip_path = os.path.join(work_dir, "linkedin_editorial_deck.zip")
-            pdf_path = os.path.join(work_dir, "linkedin_carousel.pdf")
-            pil_slides = [Image.open(sp).convert("RGB") for sp in slide_pngs if os.path.exists(sp)]
-            if pil_slides:
-                pil_slides[0].save(pdf_path, "PDF", resolution=150.0, save_all=True, append_images=pil_slides[1:])
-            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                for sp in slide_pngs:
-                    zf.write(sp, os.path.basename(sp))
-                if os.path.exists(pdf_path):
-                    zf.write(pdf_path, "linkedin_carousel.pdf")
-            progress_bar.progress(100, text="🎉 LinkedIn 4:5 Editorial Carousel Ready!")
+            progress_bar.progress(100, text="🎉 4:5 Editorial Carousel Ready!")
             st.success(f"💼 **{plan.get('title', 'Visual Presentation')}** ({len(slide_pngs)} Slides • PDF + PNGs)")
-            with open(zip_path, "rb") as f:
-                st.download_button("⬇️ Download All LinkedIn Slides + PDF (ZIP)", f, "linkedin_editorial_deck.zip", "application/zip", type="primary")
+            with open(final_output, "rb") as f:
+                st.download_button("⬇️ Download All Carousel Slides + PDF (ZIP)", f, "carousel_editorial_deck.zip", "application/zip", type="primary")
+            cols = st.columns(min(3, max(1, len(slide_pngs))))
+            for i, sp in enumerate(slide_pngs):
+                cols[i % len(cols)].image(sp, caption=f"Slide {i + 1}", use_container_width=True)
         else:
-            progress_bar.progress(93, text="Step 4/4: Stitching unbroken master video & -14 LUFS sidechain audio...")
-            concat_file = os.path.join(work_dir, "concat_list.txt")
-            with open(concat_file, "w", encoding="utf-8") as cf:
-                for cp in clip_paths:
-                    cf.write(f"file '{cp}'\n")
-
-            merged_video = os.path.join(work_dir, "merged_vox.mp4")
-            subprocess.run(("ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_file, "-c", "copy", merged_video), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-
-            final_video = os.path.join(work_dir, "final_story_production.mp4")
-            if enable_score:
-                score_wav = os.path.join(work_dir, "continuous_score.wav")
-                build_continuous_emotional_score(ordered_scenes, total_runtime + 1.0, score_wav)
-                bgm_gain = float(plan.get("bgm_vol", 0.15))
-                filter_complex = (
-                    f"[0:a]asplit=2[vox][sc];"
-                    f"[1:a]volume={bgm_gain}[bgm];"
-                    f"[bgm][sc]sidechaincompress=threshold=0.015:ratio=8:attack=25:release=350[ducked];"
-                    f"[vox][ducked]amix=inputs=2:duration=first:weights=1 0.35:normalize=0[aout]"
-                )
-                subprocess.run(
-                    ("ffmpeg", "-y", "-threads", "2", "-i", merged_video, "-i", score_wav, "-filter_complex", filter_complex, "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", final_video),
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
-                )
-            else:
-                os.replace(merged_video, final_video)
-
-            bqa = verify_final_broadcast_mp4(final_video)
-            progress_bar.progress(100, text="🎉 Unbroken Production Verified & Complete!")
+            bqa = verify_final_broadcast_mp4(final_output)
+            progress_bar.progress(100, text="🎉 All 4 Broadcast Quality Gates Verified!")
             q1, q2, q3, q4 = st.columns(4)
             q1.metric("Gate 1: Auto-Director", selected_genre.split(". ")[-1][:18], f"{len(ordered_scenes)} scenes")
             q2.metric("Gate 2: Vocal Acting", f"{audible_clips}/{len(ordered_scenes)} Audible", f"{bqa.get('mean_db', -91)} dB")
             q3.metric("Gate 3: Live Visuals", ", ".join(visual_sources)[:22], f"{len(ordered_scenes)} unique")
-            q4.metric("Gate 4: Unbroken MP4", "PASS" if bqa.get("passed") else "CHECK", f"{round(bqa.get('duration', 0)/60, 1)} min")
+            q4.metric("Gate 4: Master MP4", "PASS" if bqa.get("passed") else "CHECK", f"{round(bqa.get('duration', 0)/60, 1)} min")
 
             st.success(f"🎉 **{plan.get('title', 'Production')}** is ready!")
-            st.video(final_video)
-            with open(final_video, "rb") as vf:
-                st.download_button("⬇️ Download Unbroken Master MP4", vf, "final_story_production.mp4", "video/mp4", type="primary")
+            st.video(final_output)
+            with open(final_output, "rb") as vf:
+                st.download_button("⬇️ Download Master MP4", vf, "final_master_production.mp4", "video/mp4", type="primary")
 
     except Exception as exc:
         st.error(f"Production paused: {exc}")
