@@ -1251,7 +1251,6 @@ def acquire_scenic_visual_guaranteed(
     gemini_key: str = "",
     hf_token: str = "",
 ) -> tuple:
-    # Fast optional AI image check (strict 6s timeout so it never hangs) + Instant Local Scenic Generator.
     style_prefix = scene.get("style_prompt") or "cinematic film still"
     raw_visual = scene.get("scene_visual") or "atmospheric landscape"
     full_prompt = f"{style_prefix}, {raw_visual}, no text, no watermark"
@@ -1321,71 +1320,6 @@ def _render_procedural_scenic_landscape(width: int, height: int, seed: int, mood
         draw.polygon(pts, fill=shade)
 
     return canvas.filter(ImageFilter.GaussianBlur(radius=1.2))
-
-def acquire_scenic_visual_guaranteed(
-    scene: dict,
-    width: int,
-    height: int,
-    seed: int,
-    gemini_key: str = "",
-    hf_token: str = "",
-) -> tuple:
-    # 5-Tier Scenic Visual Cascade (HuggingFace -> Gemini -> Pollinations -> Wikimedia -> Procedural Landscape).
-    style_prefix = scene.get("style_prompt") or "cinematic film still, atmospheric lighting"
-    world_lock = scene.get("world_setting") or ""
-    raw_visual = scene.get("scene_visual") or "misty mountain valley at golden hour"
-    full_prompt = f"{style_prefix}, {raw_visual}, {world_lock}, rich scenic composition, no text, no watermark, no close-up talking faces"
-
-    if hf_token and hf_token.startswith("hf_"):
-        try:
-            client = InferenceClient(token=hf_token)
-            img = client.text_to_image(prompt=full_prompt[:400], model="black-forest-labs/FLUX.1-schnell", width=min(width, 1024), height=min(height, 1024))
-            if img is not None:
-                return img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS), "HuggingFace FLUX"
-        except Exception:
-            pass
-
-    if gemini_key:
-        try:
-            g_client = genai.Client(api_key=gemini_key)
-            aspect_str = "vertical 9:16" if height > width else ("square 1:1" if height == width else "widescreen 16:9")
-            g_prompt = f"Generate a scenic {aspect_str} illustration with zero text or letters: {full_prompt[:380]}"
-            for img_model in ("gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"):
-                try:
-                    resp = g_client.models.generate_content(
-                        model=img_model,
-                        contents=g_prompt,
-                        config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
-                    )
-                    for cand in (getattr(resp, "candidates", None) or ()):
-                        for part in (getattr(getattr(cand, "content", None), "parts", None) or ()):
-                            if getattr(part, "inline_data", None) and part.inline_data.data:
-                                pil_img = Image.open(io.BytesIO(part.inline_data.data)).convert("RGB")
-                                return pil_img.resize((width, height), Image.Resampling.LANCZOS), f"Gemini ({img_model})"
-                except Exception:
-                    continue
-        except Exception:
-            pass
-
-    encoded_prompt = urllib.parse.quote(full_prompt[:250])
-    pub_host = "https://" + "image.pollinations.ai"
-    for attempt, p_model in enumerate(("flux", "turbo")):
-        try:
-            p_url = f"{pub_host}/prompt/{encoded_prompt}?width={width}&height={int(height*1.08)}&seed={seed+attempt*29}&model={p_model}&nologo=true"
-            r = requests.get(p_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=45)
-            if r.status_code == 200 and "image" in r.headers.get("content-type", ""):
-                raw_im = Image.open(io.BytesIO(r.content)).convert("RGB")
-                cropped = raw_im.crop((0, 0, raw_im.width, int(raw_im.height * 0.92)))
-                return cropped.resize((width, height), Image.Resampling.LANCZOS), f"Pollinations ({p_model})"
-        except Exception:
-            time.sleep(1.0)
-
-    kw = scene.get("search_keywords") or raw_visual
-    wiki_photo = _fetch_wikimedia_scenic_photo(kw, width, height)
-    if wiki_photo is not None:
-        return wiki_photo, "Wikimedia Scenic Photo"
-
-    return _render_procedural_scenic_landscape(width, height, seed, scene.get("music_mood", "emotional")), "Atmospheric Scenic Render"
 
 def generate_story_character_avatar(plan: dict, work_dir: str, gemini_key: str = "", hf_token: str = "") -> str:
     char_name = str(plan.get("lead_character_name") or "Storyteller").strip()
