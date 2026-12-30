@@ -1243,6 +1243,51 @@ def generate_instant_story_visual(scene: dict, width: int, height: int, seed: in
     out = Image.alpha_composite(canvas, fx).convert("RGB")
     return out.filter(ImageFilter.GaussianBlur(radius=0.6))
 
+def _search_real_story_photo(keywords: str, width: int, height: int):
+    # Searches Wikimedia Commons & Openverse for real, crisp HD photography matching the exact story nouns.
+    clean_kw = re.sub(r"[^a-zA-Z0-9\s]", "", str(keywords or "")).strip()
+    if not clean_kw:
+        return None
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AIStoryStudio/2.0"}
+    try:
+        api_url = "https://" + "commons.wikimedia.org" + "/w/api.php"
+        params = {
+            "action": "query",
+            "generator": "search",
+            "gsrsearch": f"filetype:bitmap {clean_kw}",
+            "gsrnamespace": 6,
+            "gsrlimit": 5,
+            "prop": "imageinfo",
+            "iiprop": "url|size",
+            "iiurlwidth": max(width, 1280),
+            "format": "json",
+        }
+        r = requests.get(api_url, params=params, headers=headers, timeout=15)
+        if r.status_code == 200:
+            pages = (r.json().get("query") or {}).get("pages") or {}
+            for p_data in pages.values():
+                infos = p_data.get("imageinfo") or list()
+                if not infos:
+                    continue
+                u = infos[0].get("thumburl") or infos[0].get("url")
+                if not u or u.lower().endswith((".svg", ".tif", ".tiff", ".gif")):
+                    continue
+                ir = requests.get(u, headers=headers, timeout=18)
+                if ir.status_code == 200 and "image" in ir.headers.get("content-type", ""):
+                    im = Image.open(io.BytesIO(ir.content)).convert("RGB")
+                    t_ratio = width / float(height)
+                    c_ratio = im.width / float(im.height)
+                    if c_ratio > t_ratio:
+                        nw = int(im.height * t_ratio)
+                        im = im.crop(((im.width - nw) // 2, 0, (im.width - nw) // 2 + nw, im.height))
+                    else:
+                        nh = int(im.width / t_ratio)
+                        im = im.crop((0, (im.height - nh) // 2, im.width, (im.height - nh) // 2 + nh))
+                    return im.resize((width, height), Image.Resampling.LANCZOS)
+    except Exception:
+        pass
+    return None
+
 def acquire_scenic_visual_guaranteed(
     scene: dict,
     width: int,
@@ -1253,40 +1298,37 @@ def acquire_scenic_visual_guaranteed(
 ) -> tuple:
     style_prefix = scene.get("style_prompt") or "cinematic film still"
     raw_visual = scene.get("scene_visual") or "atmospheric landscape"
-    full_prompt = f"{style_prefix}, {raw_visual}, rich lighting, zero text, no letters, no watermark"
+    full_prompt = f"{style_prefix}, {raw_visual}, rich lighting, zero text, no watermark"
+    debug_notes = list()
 
-    # Tier 1: Google Nano Banana 2 & Nano Banana (Free via Google AI Studio API Key)
+    # Tier 1: Google Nano Banana (works when billing/image quota is active on Gemini key)
     if gemini_key:
-        ratio_str = "9:16" if height > width and (height / width) > 1.5 else ("4:5" if height > width else "16:9")
         try:
             g_client = genai.Client(api_key=gemini_key)
             for nb_model, label in (
-                ("gemini-3.1-flash-image-preview", "Nano Banana 2"),
                 ("gemini-2.5-flash-image", "Nano Banana"),
+                ("gemini-3.1-flash-image-preview", "Nano Banana 2"),
             ):
                 try:
                     resp = g_client.models.generate_content(
                         model=nb_model,
-                        contents=full_prompt[:380],
-                        config=types.GenerateContentConfig(
-                            response_modalities=["IMAGE"],
-                            image_config=types.ImageConfig(aspect_ratio=ratio_str),
-                        ),
+                        contents=f"Generate a clean full-bleed illustration with zero text: {full_prompt[:360]}",
+                        config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
                     )
                     for cand in (getattr(resp, "candidates", None) or ()):
                         for part in (getattr(getattr(cand, "content", None), "parts", None) or ()):
                             if getattr(part, "inline_data", None) and part.inline_data.data:
                                 pil_img = Image.open(io.BytesIO(part.inline_data.data)).convert("RGB")
                                 return pil_img.resize((width, height), Image.Resampling.LANCZOS), label
-                except Exception:
-                    continue
-        except Exception:
-            pass
+                except Exception as ge:
+                    debug_notes.append(f"{label}: {str(ge)[:45]}")
+        except Exception as e:
+            debug_notes.append(f"Gemini: {str(e)[:45]}")
 
-    # Tier 2: Free HuggingFace FLUX.1-schnell (if hf_... token provided)
+    # Tier 2: Free HuggingFace FLUX.1-schnell (works with free hf_... token)
     if hf_token and hf_token.startswith("hf_"):
         try:
-            client = InferenceClient(token=hf_token, timeout=10)
+            client = InferenceClient(token=hf_token, timeout=15)
             img = client.text_to_image(
                 prompt=full_prompt[:360],
                 model="black-forest-labs/FLUX.1-schnell",
@@ -1295,11 +1337,33 @@ def acquire_scenic_visual_guaranteed(
             )
             if img is not None:
                 return img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS), "HuggingFace FLUX"
-        except Exception:
-            pass
+        except Exception as hfe:
+            debug_notes.append(f"HF: {str(hfe)[:45]}")
 
-    # Tier 3: Instant Local Procedural Art Engine (Zero-Latency Guaranteed Fallback)
-    return generate_instant_story_visual(scene, width, height, seed), "Instant Scenic Engine"
+    # Tier 3: Free Pollinations AI Image Generation (Zero API key required)
+    encoded_q = urllib.parse.quote(f"{raw_visual[:180]}, {style_prefix[:80]}, cinematic lighting, no text")
+    pub_host = "https://" + "image.pollinations.ai"
+    for attempt, mod in enumerate(("flux", "turbo")):
+        try:
+            p_url = f"{pub_host}/prompt/{encoded_q}?width={min(width, 1280)}&height={min(int(height*1.08), 1380)}&seed={seed+attempt*31}&model={mod}&nologo=true"
+            r = requests.get(p_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=35)
+            if r.status_code == 200 and "image" in r.headers.get("content-type", ""):
+                im = Image.open(io.BytesIO(r.content)).convert("RGB")
+                im = im.crop((0, 0, im.width, int(im.height * 0.92)))
+                return im.resize((width, height), Image.Resampling.LANCZOS), f"Pollinations ({mod})"
+            debug_notes.append(f"Poly {mod}: HTTP {r.status_code}")
+        except Exception as pe:
+            debug_notes.append(f"Poly {mod}: timeout")
+            time.sleep(1.2)
+
+    # Tier 4: Real-World HD Photography Search matching exact story keywords (Zero blank screens)
+    kw = scene.get("search_keywords") or " ".join(re.sub(r"[^a-zA-Z\s]", "", raw_visual).split()[:3])
+    real_photo = _search_real_story_photo(kw, width, height)
+    if real_photo is not None:
+        return real_photo, f"HD Story Photo ({kw[:18]})"
+
+    scene["_vis_debug"] = " | ".join(debug_notes)
+    return generate_instant_story_visual(scene, width, height, seed), "Procedural Art"
 
 def _render_procedural_scenic_landscape(width: int, height: int, seed: int, mood: str) -> Image.Image:
     # Multi-layered atmospheric horizon & light rays renderer so a frame is never flat or blank.
