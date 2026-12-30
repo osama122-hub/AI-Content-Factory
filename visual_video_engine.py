@@ -97,52 +97,55 @@ def _fetch_openverse_or_wikimedia_photo(keywords: str, width: int, height: int):
     clean_kw = re.sub(r"[^a-zA-Z0-9\s]", "", str(keywords or "")).strip()
     if not clean_kw:
         return None
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AIStudioVisual/3.0"}
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AIStudioVisual/3.1"}
 
-    # Source A: Openverse Open-Licensed Photography API
-    try:
-        ov_url = "https://" + "api.openverse.org" + "/v1/images/"
-        r_ov = requests.get(ov_url, params={"q": clean_kw, "page_size": 5}, headers=headers, timeout=12)
-        if r_ov.status_code == 200:
-            for item in (r_ov.json().get("results") or list()):
-                u = item.get("url")
-                if not u or u.lower().endswith((".svg", ".gif")):
-                    continue
-                ir = requests.get(u, headers=headers, timeout=14)
-                if ir.status_code == 200 and "image" in ir.headers.get("content-type", ""):
-                    return _smart_crop_resize(Image.open(io.BytesIO(ir.content)), width, height)
-    except Exception:
-        pass
+    # Try full keyword phrase first, then individual nouns so a match is guaranteed
+    words = [w for w in clean_kw.split() if len(w) >= 3]
+    search_queries = [clean_kw] + words[:3]
 
-    # Source B: Wikimedia Commons High-Res Bitmaps
-    try:
-        wk_url = "https://" + "commons.wikimedia.org" + "/w/api.php"
-        params = {
-            "action": "query",
-            "generator": "search",
-            "gsrsearch": f"filetype:bitmap {clean_kw}",
-            "gsrnamespace": 6,
-            "gsrlimit": 5,
-            "prop": "imageinfo",
-            "iiprop": "url|size",
-            "iiurlwidth": max(width, 1280),
-            "format": "json",
-        }
-        r_wk = requests.get(wk_url, params=params, headers=headers, timeout=14)
-        if r_wk.status_code == 200:
-            pages = (r_wk.json().get("query") or {}).get("pages") or {}
-            for p_data in pages.values():
-                infos = p_data.get("imageinfo") or list()
-                if not infos:
-                    continue
-                u = infos[0].get("thumburl") or infos[0].get("url")
-                if not u or u.lower().endswith((".svg", ".tif", ".tiff", ".gif")):
-                    continue
-                ir = requests.get(u, headers=headers, timeout=16)
-                if ir.status_code == 200 and "image" in ir.headers.get("content-type", ""):
-                    return _smart_crop_resize(Image.open(io.BytesIO(ir.content)), width, height)
-    except Exception:
-        pass
+    for query in search_queries:
+        try:
+            ov_url = "https://" + "api.openverse.org" + "/v1/images/"
+            r_ov = requests.get(ov_url, params={"q": query, "page_size": 5}, headers=headers, timeout=10)
+            if r_ov.status_code == 200:
+                for item in (r_ov.json().get("results") or list()):
+                    u = item.get("url")
+                    if not u or u.lower().endswith((".svg", ".gif")):
+                        continue
+                    ir = requests.get(u, headers=headers, timeout=12)
+                    if ir.status_code == 200 and "image" in ir.headers.get("content-type", ""):
+                        return _smart_crop_resize(Image.open(io.BytesIO(ir.content)), width, height)
+        except Exception:
+            pass
+
+        try:
+            wk_url = "https://" + "commons.wikimedia.org" + "/w/api.php"
+            params = {
+                "action": "query",
+                "generator": "search",
+                "gsrsearch": f"filetype:bitmap {query}",
+                "gsrnamespace": 6,
+                "gsrlimit": 5,
+                "prop": "imageinfo",
+                "iiprop": "url|size",
+                "iiurlwidth": max(width, 1280),
+                "format": "json",
+            }
+            r_wk = requests.get(wk_url, params=params, headers=headers, timeout=12)
+            if r_wk.status_code == 200:
+                pages = (r_wk.json().get("query") or {}).get("pages") or {}
+                for p_data in pages.values():
+                    infos = p_data.get("imageinfo") or list()
+                    if not infos:
+                        continue
+                    u = infos[0].get("thumburl") or infos[0].get("url")
+                    if not u or u.lower().endswith((".svg", ".tif", ".tiff", ".gif")):
+                        continue
+                    ir = requests.get(u, headers=headers, timeout=14)
+                    if ir.status_code == 200 and "image" in ir.headers.get("content-type", ""):
+                        return _smart_crop_resize(Image.open(io.BytesIO(ir.content)), width, height)
+        except Exception:
+            pass
     return None
 
 def _render_scenic_illustration_fallback(scene: dict, width: int, height: int, seed: int) -> Image.Image:
@@ -285,101 +288,43 @@ def compose_dynamic_story_frame(
     voice_amp: float = 0.5,
     avatar_path: str = "",
 ) -> Image.Image:
-    theme = GENRE_VISUAL_THEMES.get(layout_type, GENRE_VISUAL_THEMES["story"])
-    accent = theme["accent"]
-    hud_bg = theme["hud_bg"]
-
     canvas = bg_img.convert("RGBA")
     w, h = canvas.size
     is_vertical = h > w
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
-    # Subtle cinema edge vignette
-    if theme["vignette"]:
-        for step in range(5):
-            alpha = int(16 * (5 - step))
-            inset = step * 22
-            draw.rectangle((inset, inset, w - inset, h - inset), outline=(6, 10, 18, alpha), width=22)
+    # Keep Documentary/Listicle source tag ONLY when explicitly provided, never on Stories
+    if layout_type in ("documentary", "listicle") and str(scene.get("rank_badge") or "").strip():
+        tag_txt = shape_multilingual_text(str(scene.get("rank_badge")).upper()[:44], language)
+        t_font = load_broadcast_font(22 if is_vertical else 20, bold=True, language=language)
+        tb = draw.textbbox((0, 0), tag_txt, font=t_font)
+        tw = min(w - 80, (tb[2] - tb[0]) + 40)
+        tx1 = (w - tw) // 2
+        ty1 = 64 if is_vertical else 32
+        draw.rounded_rectangle((tx1, ty1, tx1 + tw, ty1 + 46), radius=10, fill=(10, 15, 28, 210), outline=(56, 189, 248, 220), width=2)
+        draw.text((tx1 + 20, ty1 + 10), tag_txt, font=t_font, fill=(255, 255, 255, 255))
 
-    # Top Curiosity Hook / Documentary Source / Listicle Rank Badge
-    top_label = str(scene.get("rank_badge") or hook_text or "").strip()
-    if top_label:
-        h_font = load_broadcast_font(26 if is_vertical else 24, bold=True, language=language)
-        shaped_top = shape_multilingual_text(top_label.upper()[:52], language)
-        hb = draw.textbbox((0, 0), shaped_top, font=h_font)
-        hw = min(w - 80, (hb[2] - hb[0]) + 52)
-        hx1 = (w - hw) // 2
-        hy1 = 68 if is_vertical else 36
-        draw.rounded_rectangle((hx1, hy1, hx1 + hw, hy1 + 54), radius=14, fill=(10, 15, 28, 220), outline=(*accent, 240), width=3)
-        draw.text((hx1 + 26, hy1 + 13), shaped_top, font=h_font, fill=(255, 255, 255, 255))
+    # Smooth cinema bottom shadow gradient for crystal-clear captions with zero box clutter
+    grad_h = int(h * 0.32)
+    for i in range(grad_h):
+        alpha = int(215 * (i / grad_h))
+        y_pos = h - grad_h + i
+        draw.line([(0, y_pos), (w, y_pos)], fill=(6, 10, 18, alpha))
 
-    # Motivational layout: minimalist centered quote typography over scenic art
-    if layout_type == "motivational":
-        q_font = load_broadcast_font(40 if is_vertical else 42, bold=True, language=language)
-        words = shape_multilingual_text(scene.get("narration", ""), language).split()
-        shown = " ".join(words[: max(1, int(round(len(words) * word_ratio)))]) if words else ""
-        lines = textwrap.wrap(shown, width=22 if is_vertical else 36)[:4]
-        total_h = len(lines) * 56
-        cy = (h - total_h) // 2
-        for ln in lines:
-            lb = draw.textbbox((0, 0), ln, font=q_font)
-            lx = (w - (lb[2] - lb[0])) // 2
-            draw.text((lx + 3, cy + 3), ln, font=q_font, fill=(0, 0, 0, 230))
-            draw.text((lx, cy), ln, font=q_font, fill=(255, 255, 255, 255))
-            cy += 56
-        return Image.alpha_composite(canvas, overlay).convert("RGB")
-
-    # Live Audio-Synced Dialogue HUD Box (Safe-zone aligned for 1920x1080 and 1080x1920)
-    box_mx = int(w * (0.06 if is_vertical else 0.08))
-    box_h = int(h * (0.22 if is_vertical else 0.24))
-    box_y2 = h - int(h * (0.15 if is_vertical else 0.06))
-    box_y1 = box_y2 - box_h
-    box_x1, box_x2 = box_mx, w - box_mx
-
-    draw.rounded_rectangle((box_x1, box_y1, box_x2, box_y2), radius=24, fill=hud_bg, outline=(*accent, 240), width=3)
-
-    text_x = box_x1 + 28
-    if theme["show_avatar"] and avatar_path and os.path.exists(avatar_path):
-        pad = 16
-        base_sz = box_h - pad * 2
-        pulse_sz = int(base_sz * (1.0 + 0.06 * max(0.0, min(1.0, voice_amp))))
-        off = (pulse_sz - base_sz) // 2
-        ax, ay = box_x1 + pad - off, box_y1 + pad - off
-        av_im = Image.open(avatar_path).convert("RGBA").resize((pulse_sz, pulse_sz), Image.Resampling.LANCZOS)
-        mask = Image.new("L", (pulse_sz, pulse_sz), 0)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, pulse_sz, pulse_sz), radius=18, fill=255)
-        overlay.paste(av_im, (ax, ay), mask)
-        draw.rounded_rectangle((ax, ay, ax + pulse_sz, ay + pulse_sz), radius=18, outline=(*accent, 255), width=3)
-        text_x = box_x1 + pad + base_sz + 26
-
-    # Speaker Badge + Live Audio Waveform Bars
-    sp_name = str(scene.get("speaker_label") or "NARRATOR").upper()[:22]
-    sp_shaped = shape_multilingual_text(sp_name, language)
-    sp_font = load_broadcast_font(22 if is_vertical else 24, bold=True, language=language)
-    sb = draw.textbbox((0, 0), sp_shaped, font=sp_font)
-    sp_w = (sb[2] - sb[0]) + 32
-    draw.rounded_rectangle((text_x, box_y1 - 20, text_x + sp_w, box_y1 + 20), radius=11, fill=(*accent, 255))
-    draw.text((text_x + 16, box_y1 - 13), sp_shaped, font=sp_font, fill=(15, 23, 42, 255))
-
-    for b_i in range(4):
-        bh = int(8 + 22 * voice_amp * (0.6 + 0.2 * ((b_i + 1) % 3)))
-        bx = text_x + sp_w + 16 + b_i * 8
-        draw.rounded_rectangle((bx, box_y1 - bh // 2, bx + 5, box_y1 + bh // 2), radius=2, fill=(*accent, 240))
-
-    # Live Audio-Synced Word Reveal
-    cap_font = load_broadcast_font(30 if is_vertical else 32, bold=True if is_vertical else False, language=language)
+    cap_font = load_broadcast_font(34 if is_vertical else 32, bold=True, language=language)
     clean_words = shape_multilingual_text(scene.get("narration", ""), language).split()
     vis_words = clean_words[: max(1, int(round(len(clean_words) * word_ratio)))] if clean_words else list()
-    avail_px = (box_x2 - 24) - text_x
-    wrap_w = max(20, int(avail_px / (16 if is_vertical else 17)))
-    lines = textwrap.wrap(" ".join(vis_words), width=wrap_w)[:4]
+    lines = textwrap.wrap(" ".join(vis_words), width=24 if is_vertical else 52)[:4]
 
-    cur_y = box_y1 + 34
-    step_y = 42 if is_vertical else 44
+    cur_y = h - int(h * (0.26 if is_vertical else 0.18))
+    step_y = 46 if is_vertical else 44
     for idx_l, ln in enumerate(lines):
-        col = (255, 255, 255, 255) if idx_l == len(lines) - 1 else (203, 213, 225, 245)
-        draw.text((text_x, cur_y), ln, font=cap_font, fill=col)
+        lb = draw.textbbox((0, 0), ln, font=cap_font)
+        lx = (w - (lb[2] - lb[0])) // 2
+        col = (255, 255, 255, 255) if idx_l == len(lines) - 1 else (215, 222, 235, 245)
+        draw.text((lx + 3, cur_y + 3), ln, font=cap_font, fill=(0, 0, 0, 235))
+        draw.text((lx, cur_y), ln, font=cap_font, fill=col)
         cur_y += step_y
 
     return Image.alpha_composite(canvas, overlay).convert("RGB")
@@ -602,24 +547,32 @@ def master_full_production(
     merged_mp4 = os.path.join(work_dir, "merged_vox.mp4")
     subprocess.run(("ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_file, "-c", "copy", merged_mp4), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
+    total_dur = max(2.0, sum(float(s.get("duration", 3.5)) for s in ordered_scenes))
+    fade_out_st = max(0.5, total_dur - 1.0)
     final_mp4 = os.path.join(work_dir, "final_master_production.mp4")
+
     if enable_score:
-        total_dur = sum(float(s.get("duration", 3.5)) for s in ordered_scenes)
         score_wav = os.path.join(work_dir, "multi_act_score.wav")
         build_multi_act_score(ordered_scenes, total_dur + 1.0, score_wav)
         bgm_gain = float(plan.get("bgm_vol", 0.14))
         fc = (
+            f"[0:v]fade=t=in:st=0:d=0.5,fade=t=out:st={fade_out_st:.2f}:d=1.0,format=yuv420p[vout];"
             f"[0:a]asplit=2[vox][sc];"
             f"[1:a]volume={bgm_gain}[bgm];"
             f"[bgm][sc]sidechaincompress=threshold=0.015:ratio=8:attack=25:release=350[ducked];"
-            f"[vox][ducked]amix=inputs=2:duration=first:weights=1 0.35:normalize=0[aout]"
+            f"[vox][ducked]amix=inputs=2:duration=first:weights=1 0.35:normalize=0,afade=t=out:st={fade_out_st:.2f}:d=1.0[aout]"
         )
         subprocess.run(
-            ("ffmpeg", "-y", "-threads", "2", "-i", merged_mp4, "-i", score_wav, "-filter_complex", fc, "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", final_mp4),
+            ("ffmpeg", "-y", "-threads", "2", "-i", merged_mp4, "-i", score_wav, "-filter_complex", fc, "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-c:a", "aac", "-b:a", "192k", final_mp4),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=True,
         )
     else:
-        os.replace(merged_mp4, final_mp4)
+        subprocess.run(
+            ("ffmpeg", "-y", "-threads", "2", "-i", merged_mp4, "-vf", f"fade=t=in:st=0:d=0.5,fade=t=out:st={fade_out_st:.2f}:d=1.0,format=yuv420p", "-af", f"afade=t=out:st={fade_out_st:.2f}:d=1.0", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-c:a", "aac", "-b:a", "192k", final_mp4),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
     return final_mp4
